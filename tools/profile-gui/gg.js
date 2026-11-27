@@ -370,11 +370,60 @@
         list: [],
         defaultName: null,
       },
+      customModes: (() => {
+        try {
+          const raw = localStorage.getItem('ssgg_custom_modes_v1');
+          const parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+          return [];
+        }
+      })(),
       mouseState: null,
       system: null,
       toast: null,
       animStart: performance.now(),
     };
+
+    function persistCustomModes() {
+      try {
+        localStorage.setItem('ssgg_custom_modes_v1', JSON.stringify(app.customModes));
+      } catch (_) {}
+    }
+
+    function modeLabel(m) {
+      const map = {
+        static: 'Statisch',
+        custom: 'Zonen',
+        breathing: 'Atmen',
+        spectrum: 'Spektrum',
+        wave: 'Welle',
+        gradient: 'Verlauf',
+        off: 'Aus',
+      };
+      return map[m] || m;
+    }
+
+    async function applyCustomMode(m) {
+      if (!m) return;
+      app.rgb.mode = m.mode || 'custom';
+      if (m.color) app.rgb.color = m.color;
+      if (m.color2) app.rgb.color2 = m.color2;
+      if (Array.isArray(m.colors) && m.colors.length) app.rgb.colors = m.colors.slice();
+      if (typeof m.speed === 'number') app.rgb.speed = m.speed;
+      if (m.direction) app.rgb.direction = m.direction;
+      if (Array.isArray(m.zone_colors) && m.zone_colors.length) {
+        const zc = zoneCount();
+        app.rgb.zone_colors = Array.from({ length: zc }, (_, i) => m.zone_colors[i % m.zone_colors.length]);
+      }
+      if (app.rgb.mode === 'custom') {
+        await sendZones(app.rgb.zone_colors);
+        render();
+      } else {
+        await sendEffect({});
+      }
+      showToast(`Eigener Modus "${m.name}" aktiv`, 'ok');
+    }
 
     function showToast(text, kind) {
       app.toast = { text, kind: kind || 'ok' };
@@ -463,10 +512,10 @@
           protocol_note: 'Opera-GX / Browser-Vorschau (im echten ssgg-gui direkt per USB verbunden).',
         };
         app.profiles.list = [
-          { name: 'SteelSeries Standard', description: 'Orange / 100% Helligkeit', keyboard: { brightness: 100 } },
           { name: 'CachyOS Gaming', description: 'Cyber-Cyan / 85% Helligkeit', keyboard: { brightness: 85 } },
+          { name: 'Vaporwave Neon', description: 'Pink-Violett-Cyan / 100% Helligkeit', keyboard: { brightness: 100 } },
         ];
-        app.profiles.defaultName = 'SteelSeries Standard';
+        app.profiles.defaultName = 'CachyOS Gaming';
         render();
         return;
       }
@@ -1244,16 +1293,118 @@
           { id: 'center_out', label: '↔ Mitte–Außen' },
           { id: 'out_center', label: '→← Außen–Mitte' },
         ];
-        side.append(el('div', { className: 'gg-field' }, [
-          el('label', { textContent: 'Wellenrichtung' }),
-          el('div', { className: 'btnrow' }, dirs.map((d) => el('button', {
+        const stopsRow = el('div', { className: 'gg-stop-row' }, [
+          ...app.rgb.colors.map((c, idx) => el('div', { className: 'gg-stop-chip' }, [
+            el('input', {
+              type: 'color',
+              value: c,
+              oninput: (ev) => {
+                app.rgb.colors[idx] = ev.target.value.toUpperCase();
+                renderKeyboardSvgOnly();
+              },
+              onchange: () => sendEffect({}),
+            }),
+            ...(app.rgb.colors.length > 2 ? [el('button', {
+              type: 'button',
+              className: 'btn',
+              style: 'padding:2px 6px;font-size:11px;',
+              textContent: '×',
+              onclick: () => { app.rgb.colors.splice(idx, 1); sendEffect({}); },
+            })] : []),
+          ])),
+          el('button', {
             type: 'button',
-            className: `btn${app.rgb.direction === d.id ? ' primary' : ''}`,
-            textContent: d.label,
-            onclick: () => sendEffect({ direction: d.id }),
-          }))),
-        ]));
+            className: 'btn',
+            textContent: '+ Farbe',
+            onclick: () => { app.rgb.colors.push(app.rgb.color); sendEffect({}); },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn',
+            textContent: 'Aus Zonen übernehmen',
+            onclick: () => { app.rgb.colors = app.rgb.zone_colors.slice(); sendEffect({}); },
+          }),
+        ]);
+        side.append(
+          el('div', { className: 'gg-field' }, [
+            el('label', { textContent: 'Wellenrichtung' }),
+            el('div', { className: 'btnrow' }, dirs.map((d) => el('button', {
+              type: 'button',
+              className: `btn${app.rgb.direction === d.id ? ' primary' : ''}`,
+              textContent: d.label,
+              onclick: () => sendEffect({ direction: d.id }),
+            }))),
+          ]),
+          el('div', { className: 'gg-field' }, [
+            el('label', { textContent: 'Wellen-Farben (eigene Palette)' }),
+            stopsRow,
+          ]),
+        );
       }
+
+      const modeNameInput = el('input', {
+        type: 'text',
+        placeholder: 'Name für eigenen Modus (z.B. Gaming, CS2)',
+        style: 'flex:1;min-width:120px;',
+      });
+      const saveCustomBtn = el('button', {
+        type: 'button',
+        className: 'btn primary',
+        textContent: '+ Als eigenen Modus speichern',
+        onclick: () => {
+          const raw = modeNameInput.value.trim();
+          const name = raw || `Eigener Modus ${app.customModes.length + 1}`;
+          const entry = {
+            name,
+            mode: app.rgb.mode,
+            color: app.rgb.color,
+            color2: app.rgb.color2,
+            colors: app.rgb.colors.slice(),
+            zone_colors: app.rgb.zone_colors.slice(),
+            speed: app.rgb.speed,
+            direction: app.rgb.direction,
+          };
+          const existing = app.customModes.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+          if (existing >= 0) app.customModes[existing] = entry;
+          else app.customModes.push(entry);
+          persistCustomModes();
+          showToast(`Modus "${name}" gespeichert`, 'ok');
+          render();
+        },
+      });
+      const customList = app.customModes.length
+        ? el('div', { className: 'gg-custom-list' }, app.customModes.map((m, idx) => {
+          const barCols = m.mode === 'custom'
+            ? (m.zone_colors || []).slice(0, 5)
+            : m.mode === 'wave'
+              ? (m.colors || []).slice(0, 5)
+              : m.mode === 'gradient'
+                ? [m.color, m.color2]
+                : [m.color];
+          return el('div', { className: 'gg-custom-item' }, [
+            el('button', {
+              type: 'button',
+              className: 'gg-preset-btn',
+              onclick: () => applyCustomMode(m),
+            }, [
+              el('span', { textContent: `${m.name} (${modeLabel(m.mode)})` }),
+              el('span', { className: 'gg-preset-bar' }, barCols.map((c) => el('span', { style: `background:${c}` }))),
+            ]),
+            el('button', {
+              type: 'button',
+              className: 'gg-del-btn',
+              title: 'Eigenen Modus löschen',
+              textContent: '×',
+              onclick: () => {
+                app.customModes.splice(idx, 1);
+                persistCustomModes();
+                showToast(`Modus "${m.name}" gelöscht`, 'ok');
+                render();
+              },
+            }),
+          ]);
+        }))
+        : el('div', { className: 'hint', textContent: 'Stelle rechts Farben/Effekt ein und speichere ihn als eigenen Modus.' });
 
       side.append(
         el('div', { className: 'gg-field' }, [
@@ -1277,6 +1428,11 @@
             }),
           ]),
           presets,
+        ]),
+        el('div', { className: 'gg-field' }, [
+          el('label', { textContent: 'Eigene Modi erstellen & verwalten' }),
+          el('div', { className: 'hs-line' }, [modeNameInput, saveCustomBtn]),
+          customList,
         ]),
       );
 

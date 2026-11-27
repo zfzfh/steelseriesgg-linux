@@ -836,14 +836,34 @@ body.gg-mode .gg-shell {
 .gg-zone-band:hover .gg-zone-band-frame { stroke-width: 2.25; }
 .gg-zone-band-num { font: 700 10px var(--mono); pointer-events: none; opacity: 0.9; }
 
-.gg-underglow {
-  height: 10px;
-  border-radius: 6px;
-  margin-top: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  cursor: pointer;
-  transition: background-color 100ms linear, box-shadow 100ms linear;
+.gg-custom-list { display: flex; flex-direction: column; gap: 6px; }
+.gg-custom-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
+.gg-custom-item .gg-preset-btn { flex: 1; min-width: 0; }
+.gg-del-btn {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #1a1f29;
+  border: 1px solid #2b3342;
+  color: var(--muted);
+  font: 700 12px var(--sans);
+  cursor: pointer;
+}
+.gg-del-btn:hover { border-color: #ff4d4d; color: #ff7676; }
+.gg-stop-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gg-stop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  background: #1a1f29;
+  border: 1px solid #2b3342;
+}
+.gg-stop-chip input[type="color"] { width: 24px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer; }
 
 .gg-zone-strip {
   display: flex;
