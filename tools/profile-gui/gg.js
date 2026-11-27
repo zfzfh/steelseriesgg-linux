@@ -8,10 +8,11 @@
   const GAP = 5;
 
   const SWATCHES = [
-    '#FF5200', '#FF0033', '#FFB800', '#00FF66',
-    '#00D4FF', '#0055FF', '#9D00FF', '#FF00AA',
-    '#FFFFFF', '#000000',
+    '#FF5200', '#FF0022', '#FF5544', '#FFB800', '#FFE600',
+    '#88FF00', '#00FF55', '#00FFC8', '#00D4FF', '#2CB3FF',
+    '#0055FF', '#8800FF', '#FF00AA', '#FFFFFF', '#000000',
   ];
+  const QUICK_BG_SWATCHES = ['#000000', '#0A1020', '#1A0408', '#061812', '#1C1C22'];
 
   const PRESETS = [
     { name: 'SteelSeries Signature', mode: 'zones', colors: ['#FF5200', '#FF5200', '#FF7700', '#FF5200', '#FF3300', '#FF3300', '#FFB800', '#FF5200', '#FF6600', '#FF5200'] },
@@ -1627,7 +1628,17 @@
           value: app.rgb.color2,
           onchange: (ev) => { app.rgb.color2 = ev.target.value.toUpperCase(); sendEffect({}); },
         });
-        side.append(el('div', { className: 'gg-field-row' }, [el('label', { textContent: 'Endfarbe (Verlauf)' }), c2]));
+        const c2Swatches = el('div', { className: 'gg-swatches' }, SWATCHES.slice(0, 12).map((sw) => el('button', {
+          type: 'button',
+          className: 'gg-swatch-btn',
+          style: `background:${sw};width:20px;height:20px;`,
+          title: `Endfarbe: ${sw}`,
+          onclick: () => { app.rgb.color2 = sw; sendEffect({}); },
+        })));
+        side.append(
+          el('div', { className: 'gg-field-row' }, [el('label', { textContent: 'Endfarbe (Verlauf)' }), c2]),
+          c2Swatches,
+        );
       }
 
       if (['breathing', 'spectrum', 'wave'].includes(app.rgb.mode)) {
@@ -1686,6 +1697,13 @@
             onclick: () => { app.rgb.colors = app.rgb.zone_colors.slice(); sendEffect({}); },
           }),
         ]);
+        const waveQuick = el('div', { className: 'gg-swatches' }, SWATCHES.slice(0, 12).map((sw) => el('button', {
+          type: 'button',
+          className: 'gg-swatch-btn',
+          style: `background:${sw};width:20px;height:20px;`,
+          title: `+ Standardfarbe ${sw} zur Welle hinzufügen`,
+          onclick: () => { app.rgb.colors.push(sw); sendEffect({}); },
+        })));
         side.append(
           el('div', { className: 'gg-field' }, [
             el('label', { textContent: 'Wellenrichtung' }),
@@ -1699,6 +1717,7 @@
           el('div', { className: 'gg-field' }, [
             el('label', { textContent: 'Wellen-Farben (eigene Palette)' }),
             stopsRow,
+            waveQuick,
           ]),
         );
       }
@@ -1747,6 +1766,16 @@
           value: pat.bgColor,
           onchange: (ev) => sendPattern({ bgColor: ev.target.value.toUpperCase() }),
         });
+        const bgWrap = el('div', { className: 'hs-line' }, [
+          bgCol,
+          ...QUICK_BG_SWATCHES.map((sw) => el('button', {
+            type: 'button',
+            className: 'gg-swatch-btn',
+            style: `background:${sw};width:18px;height:18px;`,
+            title: `Hintergrund: ${sw}`,
+            onclick: () => sendPattern({ bgColor: sw }),
+          })),
+        ]);
 
         const spdOut = el('span', { className: 'mono', textContent: `${pat.speed.toFixed(1)}x` });
         const spdInp = el('input', {
@@ -1853,6 +1882,13 @@
             onclick: () => sendPattern({ colors: app.rgb.zone_colors.slice() }),
           }),
         ]);
+        const patQuick = el('div', { className: 'gg-swatches' }, SWATCHES.slice(0, 12).map((sw) => el('button', {
+          type: 'button',
+          className: 'gg-swatch-btn',
+          style: `background:${sw};width:20px;height:20px;`,
+          title: `+ Standardfarbe ${sw} hinzufügen`,
+          onclick: () => { pat.colors.push(sw); sendPattern(); },
+        })));
 
         side.append(el('div', { className: 'gg-anim-box' }, [
           el('label', { textContent: 'Muster- & Animations-Creator', style: 'color:#fff;font-weight:700;' }),
@@ -1862,7 +1898,7 @@
           ]),
           el('div', { className: 'gg-grid-2' }, [
             el('div', { className: 'gg-field' }, [el('label', { textContent: 'Übergang' }), transSel]),
-            el('div', { className: 'gg-field' }, [el('label', { textContent: 'Hintergrund' }), bgCol]),
+            el('div', { className: 'gg-field' }, [el('label', { textContent: 'Hintergrund' }), bgWrap]),
           ]),
           el('div', { className: 'gg-field' }, [
             el('label', { textContent: 'Zonen-Reihenfolge (1–10)' }),
@@ -1870,8 +1906,9 @@
             orderPresets,
           ]),
           el('div', { className: 'gg-field' }, [
-            el('label', { textContent: 'Muster-Farben' }),
+            el('label', { textContent: 'Muster-Farben (+ Klick auf Standardfarbe)' }),
             patStops,
+            patQuick,
           ]),
           el('div', { className: 'gg-grid-2' }, [
             el('div', { className: 'gg-field' }, [
