@@ -294,7 +294,9 @@
     if (!shell || (!token && !demoMode)) return false;
 
     const api = async (path, body) => {
-      if (!token) throw new Error('Demo-Modus (kein ssgg-gui Server)');
+      if (!token) {
+        return { ok: true, demo: true, path, body };
+      }
       return live.call(token, path, body);
     };
 
@@ -397,6 +399,17 @@
     async function refreshAll() {
       if (!token) {
         // Demo fallback when opened with ?gg=1
+        app.devices = [
+          {
+            name: 'Apex 3 (Vorschau)',
+            device_type: 'keyboard',
+            vendor_id: 0x1038,
+            product_id: 0x161A,
+            interface_number: 1,
+            path: 'demo://apex-3',
+            active: true,
+          },
+        ];
         app.kb = {
           name: 'Apex 3 (Vorschau)',
           product_id: 0x161A,
@@ -423,8 +436,13 @@
           supports_oled: false,
           supports_live_keymap: false,
           supports_onboard_profile: false,
-          protocol_note: 'Demo-Vorschau ohne USB-Gerät.',
+          protocol_note: 'Opera-GX / Browser-Vorschau (im echten ssgg-gui direkt per USB verbunden).',
         };
+        app.profiles.list = [
+          { name: 'SteelSeries Standard', description: 'Orange / 100% Helligkeit', keyboard: { brightness: 100 } },
+          { name: 'CachyOS Gaming', description: 'Cyber-Cyan / 85% Helligkeit', keyboard: { brightness: 85 } },
+        ];
+        app.profiles.defaultName = 'SteelSeries Standard';
         render();
         return;
       }
