@@ -313,6 +313,22 @@
     return rgbToHex((r + m) * 255, (g + m) * 255, (b + m) * 255);
   }
 
+  function hexToHsv(hex) {
+    const { r, g, b } = hexToRgb(hex);
+    const rn = r / 255, gn = g / 255, bn = b / 255;
+    const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+    const d = max - min;
+    let h = 0;
+    if (d > 0) {
+      if (max === rn) h = 60 * (((gn - bn) / d) % 6);
+      else if (max === gn) h = 60 * ((bn - rn) / d + 2);
+      else h = 60 * ((rn - gn) / d + 4);
+    }
+    if (h < 0) h += 360;
+    const s = max === 0 ? 0 : d / max;
+    return { h, s, v: max };
+  }
+
   function lerpHex(a, b, t) {
     const ca = hexToRgb(a);
     const cb = hexToRgb(b);
@@ -823,11 +839,19 @@
       }
     }
 
-    async function sendPattern(override) {
+    function refreshZonePillDots() {
+      const dots = doc.querySelectorAll('.gg-zone-strip .gg-zone-pill .gg-zone-dot');
+      dots.forEach((dot, idx) => {
+        dot.style.background = app.rgb.zone_colors[idx] || app.rgb.color;
+      });
+    }
+
+    async function sendPattern(override, keepDom) {
       app.rgb.mode = 'pattern';
       if (override) Object.assign(app.rgb.pattern, override);
       app.animStart = performance.now();
-      render();
+      if (keepDom) renderKeyboardSvgOnly();
+      else render();
       const pat = app.rgb.pattern;
       const zeroOrder = (pat.order || []).map((v) => Math.max(0, Math.round(Number(v)) - 1));
       try {
@@ -842,25 +866,27 @@
           width: pat.width,
           brightness: app.rgb.brightness,
         });
-        showToast(`Muster "${pat.behavior}" aktiv`, 'ok');
+        if (!keepDom) showToast(`Muster "${pat.behavior}" aktiv`, 'ok');
       } catch (e) {
         showToast(e.message, 'err');
       }
     }
 
-    async function applyColorToSelectedZones(hex) {
+    async function applyColorToSelectedZones(hex, keepDom) {
       const next = app.rgb.zone_colors.slice();
       while (next.length < zoneCount()) next.push(app.rgb.color);
       if (!app.selectedZones.size) app.selectedZones.add(0);
       for (const z of app.selectedZones) next[z] = hex;
       await sendZones(next);
-      render();
+      refreshZonePillDots();
+      if (!keepDom) render();
     }
 
-    async function sendEffect(override) {
+    async function sendEffect(override, keepDom) {
       Object.assign(app.rgb, override || {});
       app.animStart = performance.now();
-      render();
+      if (keepDom) renderKeyboardSvgOnly();
+      else render();
       try {
         await api('/api/rgb/effect', {
           effect: app.rgb.mode === 'custom' ? 'static' : app.rgb.mode,
@@ -871,7 +897,7 @@
           direction: app.rgb.direction,
           brightness: app.rgb.brightness,
         });
-        showToast(`Effekt "${app.rgb.mode}" aktiv`, 'ok');
+        if (!keepDom) showToast(`Effekt "${app.rgb.mode}" aktiv`, 'ok');
       } catch (e) {
         showToast(e.message, 'err');
       }
@@ -1521,28 +1547,100 @@
         },
       })));
 
+      const commitActiveColor = (hex, keepDom) => {
+        if (app.rgb.mode === 'custom') {
+          applyColorToSelectedZones(hex, keepDom);
+        } else if (app.rgb.mode === 'pattern') {
+          app.rgb.pattern.colors[0] = hex;
+          sendPattern(null, keepDom);
+        } else {
+          sendEffect({ mode: hex === '#000000' ? 'off' : (app.rgb.mode === 'off' ? 'static' : app.rgb.mode) }, keepDom);
+        }
+      };
+
+      const hsvCursor = el('div', { className: 'gg-hsv-cursor' });
+      const hsvBox = el('div', { className: 'gg-hsv-sv' }, [hsvCursor]);
+      let curHsv = hexToHsv(app.rgb.color);
+      const hsvHue = el('input', {
+        type: 'range',
+        className: 'gg-hsv-hue',
+        min: 0,
+        max: 360,
+        step: 1,
+        value: Math.round(curHsv.h),
+      });
+      const syncHsvUi = (hex) => {
+        curHsv = hexToHsv(hex);
+        hsvBox.style.background = `hsl(${Math.round(curHsv.h)}, 100%, 50%)`;
+        hsvCursor.style.left = `${(curHsv.s * 100).toFixed(1)}%`;
+        hsvCursor.style.top = `${((1 - curHsv.v) * 100).toFixed(1)}%`;
+        hsvHue.value = String(Math.round(curHsv.h));
+      };
+      syncHsvUi(app.rgb.color);
+
+      const previewActiveColor = (hex) => {
+        app.rgb.color = hex;
+        colorInput.value = hex;
+        hexInput.value = hex;
+        if (app.rgb.mode === 'custom' && app.selectedZones.size) {
+          for (const z of app.selectedZones) app.rgb.zone_colors[z] = hex;
+          refreshZonePillDots();
+        } else if (app.rgb.mode === 'pattern') {
+          app.rgb.pattern.colors[0] = hex;
+        }
+        renderKeyboardSvgOnly();
+      };
+
+      const pickHsvAt = (clientX, clientY) => {
+        const rect = hsvBox.getBoundingClientRect();
+        if (!rect.width || !rect.height) return app.rgb.color;
+        const s = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        const v = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
+        curHsv.s = s;
+        curHsv.v = v;
+        const hex = hsvToHex(curHsv.h, s, v);
+        hsvBox.style.background = `hsl(${Math.round(curHsv.h)}, 100%, 50%)`;
+        hsvCursor.style.left = `${(s * 100).toFixed(1)}%`;
+        hsvCursor.style.top = `${((1 - v) * 100).toFixed(1)}%`;
+        previewActiveColor(hex);
+        return hex;
+      };
+      hsvBox.addEventListener('mousedown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        pickHsvAt(ev.clientX, ev.clientY);
+        const onMove = (mEv) => pickHsvAt(mEv.clientX, mEv.clientY);
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          commitActiveColor(app.rgb.color, true);
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      });
+      hsvHue.addEventListener('input', (ev) => {
+        curHsv.h = Number(ev.target.value);
+        hsvBox.style.background = `hsl(${Math.round(curHsv.h)}, 100%, 50%)`;
+        if (curHsv.s < 0.05 && curHsv.v < 0.05) {
+          curHsv.s = 1;
+          curHsv.v = 1;
+          hsvCursor.style.left = '100%';
+          hsvCursor.style.top = '0%';
+        }
+        previewActiveColor(hsvToHex(curHsv.h, curHsv.s, curHsv.v));
+      });
+      hsvHue.addEventListener('change', () => commitActiveColor(app.rgb.color, true));
+
       const colorInput = el('input', {
         type: 'color',
         className: 'color',
         value: app.rgb.color,
         oninput: (ev) => {
-          app.rgb.color = ev.target.value.toUpperCase();
-          hexInput.value = app.rgb.color;
-          if (app.rgb.mode === 'custom' && app.selectedZones.size) {
-            for (const z of app.selectedZones) app.rgb.zone_colors[z] = app.rgb.color;
-          }
-          renderKeyboardSvgOnly();
+          const hex = ev.target.value.toUpperCase();
+          syncHsvUi(hex);
+          previewActiveColor(hex);
         },
-        onchange: () => {
-          if (app.rgb.mode === 'custom') {
-            applyColorToSelectedZones(app.rgb.color);
-          } else if (app.rgb.mode === 'pattern') {
-            app.rgb.pattern.colors[0] = app.rgb.color;
-            sendPattern();
-          } else {
-            sendEffect({ mode: app.rgb.mode === 'off' ? 'static' : app.rgb.mode });
-          }
-        },
+        onchange: () => commitActiveColor(app.rgb.color, true),
       });
       const hexInput = el('input', {
         type: 'text',
@@ -1552,16 +1650,10 @@
         onchange: () => {
           const norm = live.normalizeHex(hexInput.value);
           if (!norm) return;
-          app.rgb.color = `#${norm}`;
-          colorInput.value = app.rgb.color;
-          if (app.rgb.mode === 'custom') {
-            applyColorToSelectedZones(app.rgb.color);
-          } else if (app.rgb.mode === 'pattern') {
-            app.rgb.pattern.colors[0] = app.rgb.color;
-            sendPattern();
-          } else {
-            sendEffect({ mode: app.rgb.mode === 'off' ? 'static' : app.rgb.mode });
-          }
+          const hex = `#${norm}`;
+          syncHsvUi(hex);
+          previewActiveColor(hex);
+          commitActiveColor(hex, true);
         },
       });
 
@@ -1571,17 +1663,9 @@
         style: `background:${sw}`,
         title: sw,
         onclick: () => {
-          app.rgb.color = sw;
-          colorInput.value = sw;
-          hexInput.value = sw;
-          if (app.rgb.mode === 'custom') {
-            applyColorToSelectedZones(sw);
-          } else if (app.rgb.mode === 'pattern') {
-            app.rgb.pattern.colors[0] = sw;
-            sendPattern();
-          } else {
-            sendEffect({ mode: sw === '#000000' ? 'off' : (app.rgb.mode === 'off' ? 'static' : app.rgb.mode) });
-          }
+          syncHsvUi(sw);
+          previewActiveColor(sw);
+          commitActiveColor(sw, true);
         },
       })));
 
@@ -1617,6 +1701,7 @@
             el('label', { textContent: app.selectedZones.size > 1 ? `Farbe für ${app.selectedZones.size} markierte Zonen` : 'Primärfarbe' }),
             el('div', { className: 'hs-line' }, [colorInput, hexInput]),
           ]),
+          el('div', { className: 'gg-hsv-wrap' }, [hsvBox, hsvHue]),
           swatches,
         ]),
       ]);
@@ -1626,7 +1711,8 @@
           type: 'color',
           className: 'color',
           value: app.rgb.color2,
-          onchange: (ev) => { app.rgb.color2 = ev.target.value.toUpperCase(); sendEffect({}); },
+          oninput: (ev) => { app.rgb.color2 = ev.target.value.toUpperCase(); renderKeyboardSvgOnly(); },
+          onchange: (ev) => { app.rgb.color2 = ev.target.value.toUpperCase(); sendEffect({}, true); },
         });
         const c2Swatches = el('div', { className: 'gg-swatches' }, SWATCHES.slice(0, 12).map((sw) => el('button', {
           type: 'button',
@@ -1650,7 +1736,7 @@
           step: 0.1,
           value: app.rgb.speed,
           oninput: (ev) => { app.rgb.speed = Number(ev.target.value); speedOut.textContent = `${app.rgb.speed.toFixed(1)}x`; },
-          onchange: () => sendEffect({}),
+          onchange: () => sendEffect({}, true),
         });
         side.append(el('div', { className: 'gg-field' }, [
           el('div', { className: 'gg-field-row' }, [el('label', { textContent: 'Geschwindigkeit' }), speedOut]),
@@ -1674,7 +1760,7 @@
                 app.rgb.colors[idx] = ev.target.value.toUpperCase();
                 renderKeyboardSvgOnly();
               },
-              onchange: () => sendEffect({}),
+              onchange: () => sendEffect({}, true),
             }),
             ...(app.rgb.colors.length > 2 ? [el('button', {
               type: 'button',
@@ -1764,7 +1850,8 @@
           type: 'color',
           className: 'color',
           value: pat.bgColor,
-          onchange: (ev) => sendPattern({ bgColor: ev.target.value.toUpperCase() }),
+          oninput: (ev) => { pat.bgColor = ev.target.value.toUpperCase(); renderKeyboardSvgOnly(); },
+          onchange: (ev) => sendPattern({ bgColor: ev.target.value.toUpperCase() }, true),
         });
         const bgWrap = el('div', { className: 'hs-line' }, [
           bgCol,
@@ -1785,7 +1872,7 @@
           step: 0.1,
           value: pat.speed,
           oninput: (ev) => { pat.speed = Number(ev.target.value); spdOut.textContent = `${pat.speed.toFixed(1)}x`; },
-          onchange: () => sendPattern(),
+          onchange: () => sendPattern(null, true),
         });
 
         const wOut = el('span', { className: 'mono', textContent: `${pat.width} Zonen` });
@@ -1796,7 +1883,7 @@
           step: 1,
           value: pat.width,
           oninput: (ev) => { pat.width = Number(ev.target.value); wOut.textContent = `${pat.width} Zonen`; },
-          onchange: () => sendPattern(),
+          onchange: () => sendPattern(null, true),
         });
 
         const orderInput = el('input', {
@@ -1858,8 +1945,8 @@
             el('input', {
               type: 'color',
               value: c,
-              oninput: (ev) => { pat.colors[idx] = ev.target.value.toUpperCase(); },
-              onchange: () => sendPattern(),
+              oninput: (ev) => { pat.colors[idx] = ev.target.value.toUpperCase(); renderKeyboardSvgOnly(); },
+              onchange: () => sendPattern(null, true),
             }),
             ...(pat.colors.length > 1 ? [el('button', {
               type: 'button',
