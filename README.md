@@ -15,6 +15,22 @@ cargo build -r
 ./target/release/ssgg devices
 ```
 
+### Desktop GUI (`ssgg-gui`) & CachyOS / Arch Linux
+
+`ssgg-gui` provides a SteelSeries GG-style desktop interface (Engine keyboard configurator, 10-zone Apex 3 & per-key Prism lighting, live effects, key bindings & Linux remapping, actuation/rapid-trigger, 128x40 OLED studio, profiles, mouse & headset controls, and daemon/udev diagnostics):
+
+```bash
+# CachyOS / Arch one-step install:
+./scripts/install-cachyos.sh
+
+# Or build manually:
+sudo pacman -S --needed hidapi gtk3 webkit2gtk-4.1 rust
+cargo build --release --locked --features "desktop,remap" --bin ssgg --bin ssgg-gui
+./target/release/ssgg-gui
+```
+
+If WebKitGTK shows a blank window on NVIDIA + Wayland, run `WEBKIT_DISABLE_DMABUF_RENDERER=1 ssgg-gui` or `ssgg-gui --browser`.
+
 To run the daemon as a user service after installing the package:
 
 ```bash

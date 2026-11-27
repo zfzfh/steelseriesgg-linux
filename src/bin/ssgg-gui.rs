@@ -1,7 +1,8 @@
-//! `ssgg-gui`: the profile editor in a native window (feature `desktop`).
+//! `ssgg-gui`: SteelSeries GG desktop interface in a native window (feature `desktop`).
 //!
-//! The editor and its lighting API come from `steelseries_gg::gui`; this binary runs that server on an ephemeral
-//! loopback port and points a webview at it: WebView2 on Windows, WebKitGTK on Linux (GTK picks Wayland itself).
+//! Runs the local loopback server from `steelseries_gg::gui` on 127.0.0.1 and points a webview at it:
+//! WebView2 on Windows, WebKitGTK on Linux (GTK selects Wayland or X11 automatically). Pass `--browser`
+//! to open the interface in the system browser instead of a native window, or `--port <N>` to pick a port.
 
 // A console window would sit next to the app when launched from a shortcut.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -19,7 +20,7 @@ use wry::{NewWindowResponse, WebViewBuilder};
 
 use steelseries_gg::config::Config;
 use steelseries_gg::devices::DeviceManager;
-use steelseries_gg::gui::{open_first_headset, open_first_keyboard, serve};
+use steelseries_gg::gui::{open_first_headset, open_first_keyboard, open_first_mouse, serve_desktop};
 
 /// The page, or a `blob:` URL the page made itself (the "Save a copy" download). Anything else stays out of a
 /// window that holds the live-lighting token.
@@ -29,9 +30,42 @@ fn is_own_origin(uri: &str, origin: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
+struct LaunchArgs {
+    browser: bool,
+    port: u16,
+}
+
+fn parse_args() -> LaunchArgs {
+    let mut args = std::env::args().skip(1);
+    let mut browser = false;
+    let mut port = 0u16;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--browser" => browser = true,
+            "--port" => {
+                if let Some(val) = args.next()
+                    && let Ok(parsed) = val.parse::<u16>()
+                {
+                    port = parsed;
+                }
+            }
+            _ => {}
+        }
+    }
+    LaunchArgs { browser, port }
+}
+
+fn open_in_browser(url: &str) {
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+}
+
 fn main() -> Result<()> {
-    // shortcut: a windowed Windows build has no console, so start-up failures reach only this subscriber's
-    // output, which nobody sees; add a native error dialog if that proves a problem.
+    let launch = parse_args();
     tracing::subscriber::set_global_default(tracing_subscriber::FmtSubscriber::new())
         .context("could not install the log subscriber")?;
 
@@ -47,23 +81,43 @@ fn main() -> Result<()> {
     }
     let keyboard = open_first_keyboard(&manager);
     let headset = open_first_headset(&manager);
+    let mouse = open_first_mouse(&manager);
 
     let listener = runtime
-        .block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))
+        .block_on(tokio::net::TcpListener::bind(("127.0.0.1", launch.port)))
         .context("could not bind a loopback port")?;
     let port = listener.local_addr()?.port();
+    let origin = format!("http://127.0.0.1:{port}");
+    info!("SteelSeries GG UI at {origin}");
+
+    if launch.browser {
+        open_in_browser(&format!("{origin}/"));
+        runtime.block_on(async move {
+            tokio::select! {
+                res = serve_desktop(listener, Some(manager), keyboard, headset, mouse) => {
+                    if let Err(e) = res {
+                        error!("editor server stopped: {e}");
+                    }
+                }
+                _ = tokio::signal::ctrl_c() => {
+                    info!("shutting down ssgg-gui");
+                }
+            }
+        });
+        return Ok(());
+    }
+
     runtime.spawn(async move {
-        if let Err(e) = serve(listener, keyboard, headset).await {
+        if let Err(e) = serve_desktop(listener, Some(manager), keyboard, headset, mouse).await {
             error!("editor server stopped: {e}");
         }
     });
-    let origin = format!("http://127.0.0.1:{port}");
-    info!("editor at {origin}");
 
     let mut event_loop = EventLoop::new();
     let window = WindowBuilder::new()
-        .with_title("ssgg")
-        .with_inner_size(LogicalSize::new(1400.0, 900.0))
+        .with_title("SteelSeries GG — Linux (ssgg)")
+        .with_inner_size(LogicalSize::new(1440.0, 920.0))
+        .with_min_inner_size(LogicalSize::new(1024.0, 680.0))
         .build(&event_loop)
         .context("could not create the window")?;
 
@@ -96,7 +150,7 @@ fn main() -> Result<()> {
         }
     });
 
-    // Drops the keyboard handle with the server task; the HID writes in flight are short.
+    // Drops the device handles with the server task; the HID writes in flight are short.
     runtime.shutdown_timeout(Duration::from_secs(2));
     Ok(())
 }
