@@ -22,135 +22,154 @@
     { name: 'Prism Rainbow', mode: 'zones', colors: ['#FF0000', '#FF7700', '#FFFF00', '#00FF00', '#FF0088', '#0088FF', '#00FFFF', '#0044FF', '#9D00FF', '#FF00AA'] },
   ];
 
+  // 10 vertical RGB zone strips of the Apex 3 (left-to-right across the 23-unit full-size board),
+  // matching official SteelSeries GG's zone overlay geometry.
+  const APEX3_ZONE_BOUNDS = [0.0, 2.15, 4.30, 6.45, 8.60, 10.75, 12.90, 15.45, 18.55, 21.00, 23.00];
+
+  function zoneBoundsFor(formFactor, zCount) {
+    if (formFactor === 'full' && zCount === 10) return APEX3_ZONE_BOUNDS;
+    const totalW = formFactor === 'mini' ? 15.0 : formFactor === 'tkl' ? 18.5 : 23.0;
+    const step = totalW / Math.max(1, zCount);
+    return Array.from({ length: zCount + 1 }, (_, i) => i * step);
+  }
+
+  function zoneForKeyCenter(kx, kw, formFactor, zCount) {
+    if (zCount <= 1) return 0;
+    const cx = kx + kw * 0.5;
+    const bounds = zoneBoundsFor(formFactor, zCount);
+    for (let i = 0; i < zCount; i++) {
+      if (cx < bounds[i + 1]) return i;
+    }
+    return zCount - 1;
+  }
+
   // ISO-DE (QWERTZ) & ANSI-US (QWERTY) keyboard geometry for Full-Size, TKL and 60% Mini.
-  // Each key: [hid, labelDE, labelUS, x, y, w, h, zone10]
-  // zone10 matches `ZoneFallback::initialize_known_mappings` for Apex 3 (`0x161A`):
-  // 0=Function, 1=MainL, 2=MainC, 3=MainR, 4=ModL, 5=ModR, 6=Nav, 7=Arrows, 8=Numpad, 9=Underglow
+  // Each key: [hid, labelDE, labelUS, x, y, w, h]
   function buildLayoutRows(isoDe) {
     const L = (de, us) => (isoDe ? de : us);
     const rows = [
       // Row 0: Function row
-      [0x29, 'Esc', 'Esc', 0, 0, 1, 1, 0],
-      [0x3a, 'F1', 'F1', 2, 0, 1, 1, 0],
-      [0x3b, 'F2', 'F2', 3, 0, 1, 1, 0],
-      [0x3c, 'F3', 'F3', 4, 0, 1, 1, 0],
-      [0x3d, 'F4', 'F4', 5, 0, 1, 1, 0],
-      [0x3e, 'F5', 'F5', 6.5, 0, 1, 1, 0],
-      [0x3f, 'F6', 'F6', 7.5, 0, 1, 1, 0],
-      [0x40, 'F7', 'F7', 8.5, 0, 1, 1, 0],
-      [0x41, 'F8', 'F8', 9.5, 0, 1, 1, 0],
-      [0x42, 'F9', 'F9', 11, 0, 1, 1, 0],
-      [0x43, 'F10', 'F10', 12, 0, 1, 1, 0],
-      [0x44, 'F11', 'F11', 13, 0, 1, 1, 0],
-      [0x45, 'F12', 'F12', 14, 0, 1, 1, 0],
-      [0x46, L('Druck', 'PrtSc'), 'PrtSc', 15.5, 0, 1, 1, 6],
-      [0x47, L('Rollen', 'ScrLk'), 'ScrLk', 16.5, 0, 1, 1, 6],
-      [0x48, 'Pause', 'Pause', 17.5, 0, 1, 1, 6],
+      [0x29, 'Esc', 'Esc', 0, 0, 1, 1],
+      [0x3a, 'F1', 'F1', 2, 0, 1, 1],
+      [0x3b, 'F2', 'F2', 3, 0, 1, 1],
+      [0x3c, 'F3', 'F3', 4, 0, 1, 1],
+      [0x3d, 'F4', 'F4', 5, 0, 1, 1],
+      [0x3e, 'F5', 'F5', 6.5, 0, 1, 1],
+      [0x3f, 'F6', 'F6', 7.5, 0, 1, 1],
+      [0x40, 'F7', 'F7', 8.5, 0, 1, 1],
+      [0x41, 'F8', 'F8', 9.5, 0, 1, 1],
+      [0x42, 'F9', 'F9', 11, 0, 1, 1],
+      [0x43, 'F10', 'F10', 12, 0, 1, 1],
+      [0x44, 'F11', 'F11', 13, 0, 1, 1],
+      [0x45, 'F12', 'F12', 14, 0, 1, 1],
+      [0x46, L('Druck', 'PrtSc'), 'PrtSc', 15.5, 0, 1, 1],
+      [0x47, L('Rollen', 'ScrLk'), 'ScrLk', 16.5, 0, 1, 1],
+      [0x48, 'Pause', 'Pause', 17.5, 0, 1, 1],
 
       // Row 1: Number row
-      [0x35, L('^', '`'), '`', 0, 1.25, 1, 1, 1],
-      [0x1e, '1', '1', 1, 1.25, 1, 1, 1],
-      [0x1f, '2', '2', 2, 1.25, 1, 1, 1],
-      [0x20, '3', '3', 3, 1.25, 1, 1, 1],
-      [0x21, '4', '4', 4, 1.25, 1, 1, 1],
-      [0x22, '5', '5', 5, 1.25, 1, 1, 2],
-      [0x23, '6', '6', 6, 1.25, 1, 1, 2],
-      [0x24, '7', '7', 7, 1.25, 1, 1, 2],
-      [0x25, '8', '8', 8, 1.25, 1, 1, 3],
-      [0x26, '9', '9', 9, 1.25, 1, 1, 3],
-      [0x27, '0', '0', 10, 1.25, 1, 1, 3],
-      [0x2d, L('ß', '-'), '-', 11, 1.25, 1, 1, 3],
-      [0x2e, L('´', '='), '=', 12, 1.25, 1, 1, 3],
-      [0x2a, L('← Back', 'Bksp'), 'Bksp', 13, 1.25, 2, 1, 3],
-      [0x49, L('Einfg', 'Ins'), 'Ins', 15.5, 1.25, 1, 1, 6],
-      [0x4a, L('Pos1', 'Home'), 'Home', 16.5, 1.25, 1, 1, 6],
-      [0x4b, L('Bild↑', 'PgUp'), 'PgUp', 17.5, 1.25, 1, 1, 6],
-      [0x53, 'Num', 'Num', 19, 1.25, 1, 1, 8],
-      [0x54, '/', '/', 20, 1.25, 1, 1, 8],
-      [0x55, '*', '*', 21, 1.25, 1, 1, 8],
-      [0x56, '-', '-', 22, 1.25, 1, 1, 8],
+      [0x35, L('^', '`'), '`', 0, 1.25, 1, 1],
+      [0x1e, '1', '1', 1, 1.25, 1, 1],
+      [0x1f, '2', '2', 2, 1.25, 1, 1],
+      [0x20, '3', '3', 3, 1.25, 1, 1],
+      [0x21, '4', '4', 4, 1.25, 1, 1],
+      [0x22, '5', '5', 5, 1.25, 1, 1],
+      [0x23, '6', '6', 6, 1.25, 1, 1],
+      [0x24, '7', '7', 7, 1.25, 1, 1],
+      [0x25, '8', '8', 8, 1.25, 1, 1],
+      [0x26, '9', '9', 9, 1.25, 1, 1],
+      [0x27, '0', '0', 10, 1.25, 1, 1],
+      [0x2d, L('ß', '-'), '-', 11, 1.25, 1, 1],
+      [0x2e, L('´', '='), '=', 12, 1.25, 1, 1],
+      [0x2a, L('← Back', 'Bksp'), 'Bksp', 13, 1.25, 2, 1],
+      [0x49, L('Einfg', 'Ins'), 'Ins', 15.5, 1.25, 1, 1],
+      [0x4a, L('Pos1', 'Home'), 'Home', 16.5, 1.25, 1, 1],
+      [0x4b, L('Bild↑', 'PgUp'), 'PgUp', 17.5, 1.25, 1, 1],
+      [0x53, 'Num', 'Num', 19, 1.25, 1, 1],
+      [0x54, '/', '/', 20, 1.25, 1, 1],
+      [0x55, '*', '*', 21, 1.25, 1, 1],
+      [0x56, '-', '-', 22, 1.25, 1, 1],
 
       // Row 2: Top alpha
-      [0x2b, 'Tab', 'Tab', 0, 2.25, 1.5, 1, 1],
-      [0x14, 'Q', 'Q', 1.5, 2.25, 1, 1, 1],
-      [0x1a, 'W', 'W', 2.5, 2.25, 1, 1, 1],
-      [0x08, 'E', 'E', 3.5, 2.25, 1, 1, 1],
-      [0x15, 'R', 'R', 4.5, 2.25, 1, 1, 1],
-      [0x17, 'T', 'T', 5.5, 2.25, 1, 1, 2],
-      [0x1c, L('Z', 'Y'), 'Y', 6.5, 2.25, 1, 1, 2],
-      [0x18, 'U', 'U', 7.5, 2.25, 1, 1, 2],
-      [0x0c, 'I', 'I', 8.5, 2.25, 1, 1, 3],
-      [0x12, 'O', 'O', 9.5, 2.25, 1, 1, 3],
-      [0x13, 'P', 'P', 10.5, 2.25, 1, 1, 3],
-      [0x2f, L('Ü', '['), '[', 11.5, 2.25, 1, 1, 3],
-      [0x30, L('+', ']'), ']', 12.5, 2.25, 1, 1, 3],
-      [0x4c, L('Entf', 'Del'), 'Del', 15.5, 2.25, 1, 1, 6],
-      [0x4d, L('Ende', 'End'), 'End', 16.5, 2.25, 1, 1, 6],
-      [0x4e, L('Bild↓', 'PgDn'), 'PgDn', 17.5, 2.25, 1, 1, 6],
-      [0x5f, '7', '7', 19, 2.25, 1, 1, 8],
-      [0x60, '8', '8', 20, 2.25, 1, 1, 8],
-      [0x61, '9', '9', 21, 2.25, 1, 1, 8],
-      [0x57, '+', '+', 22, 2.25, 1, 2, 8],
+      [0x2b, 'Tab', 'Tab', 0, 2.25, 1.5, 1],
+      [0x14, 'Q', 'Q', 1.5, 2.25, 1, 1],
+      [0x1a, 'W', 'W', 2.5, 2.25, 1, 1],
+      [0x08, 'E', 'E', 3.5, 2.25, 1, 1],
+      [0x15, 'R', 'R', 4.5, 2.25, 1, 1],
+      [0x17, 'T', 'T', 5.5, 2.25, 1, 1],
+      [0x1c, L('Z', 'Y'), 'Y', 6.5, 2.25, 1, 1],
+      [0x18, 'U', 'U', 7.5, 2.25, 1, 1],
+      [0x0c, 'I', 'I', 8.5, 2.25, 1, 1],
+      [0x12, 'O', 'O', 9.5, 2.25, 1, 1],
+      [0x13, 'P', 'P', 10.5, 2.25, 1, 1],
+      [0x2f, L('Ü', '['), '[', 11.5, 2.25, 1, 1],
+      [0x30, L('+', ']'), ']', 12.5, 2.25, 1, 1],
+      [0x4c, L('Entf', 'Del'), 'Del', 15.5, 2.25, 1, 1],
+      [0x4d, L('Ende', 'End'), 'End', 16.5, 2.25, 1, 1],
+      [0x4e, L('Bild↓', 'PgDn'), 'PgDn', 17.5, 2.25, 1, 1],
+      [0x5f, '7', '7', 19, 2.25, 1, 1],
+      [0x60, '8', '8', 20, 2.25, 1, 1],
+      [0x61, '9', '9', 21, 2.25, 1, 1],
+      [0x57, '+', '+', 22, 2.25, 1, 2],
 
       // Row 3: Home row
-      [0x39, L('Fest', 'Caps'), 'Caps', 0, 3.25, 1.75, 1, 1],
-      [0x04, 'A', 'A', 1.75, 3.25, 1, 1, 1],
-      [0x16, 'S', 'S', 2.75, 3.25, 1, 1, 1],
-      [0x07, 'D', 'D', 3.75, 3.25, 1, 1, 1],
-      [0x09, 'F', 'F', 4.75, 3.25, 1, 1, 1],
-      [0x0a, 'G', 'G', 5.75, 3.25, 1, 1, 2],
-      [0x0b, 'H', 'H', 6.75, 3.25, 1, 1, 2],
-      [0x0d, 'J', 'J', 7.75, 3.25, 1, 1, 2],
-      [0x0e, 'K', 'K', 8.75, 3.25, 1, 1, 3],
-      [0x0f, 'L', 'L', 9.75, 3.25, 1, 1, 3],
-      [0x33, L('Ö', ';'), ';', 10.75, 3.25, 1, 1, 3],
-      [0x34, L('Ä', "'"), "'", 11.75, 3.25, 1, 1, 3],
-      [0x5c, '4', '4', 19, 3.25, 1, 1, 8],
-      [0x5d, '5', '5', 20, 3.25, 1, 1, 8],
-      [0x5e, '6', '6', 21, 3.25, 1, 1, 8],
+      [0x39, L('Fest', 'Caps'), 'Caps', 0, 3.25, 1.75, 1],
+      [0x04, 'A', 'A', 1.75, 3.25, 1, 1],
+      [0x16, 'S', 'S', 2.75, 3.25, 1, 1],
+      [0x07, 'D', 'D', 3.75, 3.25, 1, 1],
+      [0x09, 'F', 'F', 4.75, 3.25, 1, 1],
+      [0x0a, 'G', 'G', 5.75, 3.25, 1, 1],
+      [0x0b, 'H', 'H', 6.75, 3.25, 1, 1],
+      [0x0d, 'J', 'J', 7.75, 3.25, 1, 1],
+      [0x0e, 'K', 'K', 8.75, 3.25, 1, 1],
+      [0x0f, 'L', 'L', 9.75, 3.25, 1, 1],
+      [0x33, L('Ö', ';'), ';', 10.75, 3.25, 1, 1],
+      [0x34, L('Ä', "'"), "'", 11.75, 3.25, 1, 1],
+      [0x5c, '4', '4', 19, 3.25, 1, 1],
+      [0x5d, '5', '5', 20, 3.25, 1, 1],
+      [0x5e, '6', '6', 21, 3.25, 1, 1],
 
       // Row 4: Shift row
-      [0xe1, L('Shift', 'LShift'), 'LShift', 0, 4.25, isoDe ? 1.25 : 2.25, 1, 4],
-      [0x1d, L('Y', 'Z'), 'Z', isoDe ? 2.25 : 2.25, 4.25, 1, 1, 1],
-      [0x1b, 'X', 'X', 3.25, 4.25, 1, 1, 1],
-      [0x06, 'C', 'C', 4.25, 4.25, 1, 1, 1],
-      [0x19, 'V', 'V', 5.25, 4.25, 1, 1, 1],
-      [0x05, 'B', 'B', 6.25, 4.25, 1, 1, 2],
-      [0x11, 'N', 'N', 7.25, 4.25, 1, 1, 2],
-      [0x10, 'M', 'M', 8.25, 4.25, 1, 1, 2],
-      [0x36, ',', ',', 9.25, 4.25, 1, 1, 3],
-      [0x37, '.', '.', 10.25, 4.25, 1, 1, 3],
-      [0x38, L('-', '/'), '/', 11.25, 4.25, 1, 1, 3],
-      [0xe5, L('Shift', 'RShift'), 'RShift', 12.25, 4.25, 2.75, 1, 5],
-      [0x52, '↑', '↑', 16.5, 4.25, 1, 1, 7],
-      [0x59, '1', '1', 19, 4.25, 1, 1, 8],
-      [0x5a, '2', '2', 20, 4.25, 1, 1, 8],
-      [0x5b, '3', '3', 21, 4.25, 1, 1, 8],
-      [0x58, 'Ent', 'Ent', 22, 4.25, 1, 2, 8],
+      [0xe1, L('Shift', 'LShift'), 'LShift', 0, 4.25, isoDe ? 1.25 : 2.25, 1],
+      [0x1d, L('Y', 'Z'), 'Z', 2.25, 4.25, 1, 1],
+      [0x1b, 'X', 'X', 3.25, 4.25, 1, 1],
+      [0x06, 'C', 'C', 4.25, 4.25, 1, 1],
+      [0x19, 'V', 'V', 5.25, 4.25, 1, 1],
+      [0x05, 'B', 'B', 6.25, 4.25, 1, 1],
+      [0x11, 'N', 'N', 7.25, 4.25, 1, 1],
+      [0x10, 'M', 'M', 8.25, 4.25, 1, 1],
+      [0x36, ',', ',', 9.25, 4.25, 1, 1],
+      [0x37, '.', '.', 10.25, 4.25, 1, 1],
+      [0x38, L('-', '/'), '/', 11.25, 4.25, 1, 1],
+      [0xe5, L('Shift', 'RShift'), 'RShift', 12.25, 4.25, 2.75, 1],
+      [0x52, '↑', '↑', 16.5, 4.25, 1, 1],
+      [0x59, '1', '1', 19, 4.25, 1, 1],
+      [0x5a, '2', '2', 20, 4.25, 1, 1],
+      [0x5b, '3', '3', 21, 4.25, 1, 1],
+      [0x58, 'Ent', 'Ent', 22, 4.25, 1, 2],
 
       // Row 5: Bottom row
-      [0xe0, L('Strg', 'LCtrl'), 'LCtrl', 0, 5.25, 1.25, 1, 4],
-      [0xe3, 'Win', 'LWin', 1.25, 5.25, 1.25, 1, 4],
-      [0xe2, 'Alt', 'LAlt', 2.5, 5.25, 1.25, 1, 4],
-      [0x2c, L('Leer', 'Space'), 'Space', 3.75, 5.25, 6.25, 1, 2],
-      [0xe6, L('AltGr', 'RAlt'), 'RAlt', 10, 5.25, 1.25, 1, 5],
-      [0xf0, 'SS', 'SS', 11.25, 5.25, 1.25, 1, 5],
-      [0x65, L('Menü', 'Menu'), 'Menu', 12.5, 5.25, 1.25, 1, 5],
-      [0xe4, L('Strg', 'RCtrl'), 'RCtrl', 13.75, 5.25, 1.25, 1, 5],
-      [0x50, '←', '←', 15.5, 5.25, 1, 1, 7],
-      [0x51, '↓', '↓', 16.5, 5.25, 1, 1, 7],
-      [0x4f, '→', '→', 17.5, 5.25, 1, 1, 7],
-      [0x62, '0', '0', 19, 5.25, 2, 1, 8],
-      [0x63, L(',', '.'), '.', 21, 5.25, 1, 1, 8],
+      [0xe0, L('Strg', 'LCtrl'), 'LCtrl', 0, 5.25, 1.25, 1],
+      [0xe3, 'Win', 'LWin', 1.25, 5.25, 1.25, 1],
+      [0xe2, 'Alt', 'LAlt', 2.5, 5.25, 1.25, 1],
+      [0x2c, L('Leer', 'Space'), 'Space', 3.75, 5.25, 6.25, 1],
+      [0xe6, L('AltGr', 'RAlt'), 'RAlt', 10, 5.25, 1.25, 1],
+      [0xf0, 'SS', 'SS', 11.25, 5.25, 1.25, 1],
+      [0x65, L('Menü', 'Menu'), 'Menu', 12.5, 5.25, 1.25, 1],
+      [0xe4, L('Strg', 'RCtrl'), 'RCtrl', 13.75, 5.25, 1.25, 1],
+      [0x50, '←', '←', 15.5, 5.25, 1, 1],
+      [0x51, '↓', '↓', 16.5, 5.25, 1, 1],
+      [0x4f, '→', '→', 17.5, 5.25, 1, 1],
+      [0x62, '0', '0', 19, 5.25, 2, 1],
+      [0x63, L(',', '.'), '.', 21, 5.25, 1, 1],
     ];
 
     if (isoDe) {
-      rows.push([0x32, '#', '#', 12.75, 3.25, 1, 1, 3]);
-      rows.push([0x28, 'Enter', 'Enter', 13.75, 2.25, 1.25, 2, 3]);
-      rows.push([0x64, '< >', '< >', 1.25, 4.25, 1, 1, 1]);
+      rows.push([0x32, '#', '#', 12.75, 3.25, 1, 1]);
+      rows.push([0x28, 'Enter', 'Enter', 13.75, 2.25, 1.25, 2]);
+      rows.push([0x64, '< >', '< >', 1.25, 4.25, 1, 1]);
     } else {
-      rows.push([0x31, '\\', '\\', 13.5, 2.25, 1.5, 1, 3]);
-      rows.push([0x28, 'Enter', 'Enter', 12.75, 3.25, 2.25, 1, 3]);
+      rows.push([0x31, '\\', '\\', 13.5, 2.25, 1.5, 1]);
+      rows.push([0x28, 'Enter', 'Enter', 12.75, 3.25, 2.25, 1]);
     }
     return rows;
   }
@@ -399,6 +418,11 @@
     async function refreshAll() {
       if (!token) {
         // Demo fallback when opened with ?gg=1
+        app.rgb.mode = 'custom';
+        app.rgb.zone_colors = [
+          '#7A6CFF', '#2CB3FF', '#1F6CFF', '#1D29FF', '#4400FF',
+          '#7B00CC', '#DF004B', '#FF0011', '#FF5544', '#00E5CC',
+        ];
         app.devices = [
           {
             name: 'Apex 3 (Vorschau)',
@@ -417,16 +441,16 @@
           form_factor: 'full',
           zone_count: 10,
           zones: [
-            { index: 0, name: 'F-Tasten', position: 'FunctionRow' },
-            { index: 1, name: 'Hauptfeld Links', position: 'MainLeft' },
-            { index: 2, name: 'Hauptfeld Mitte', position: 'MainCenter' },
-            { index: 3, name: 'Hauptfeld Rechts', position: 'MainRight' },
-            { index: 4, name: 'Modifikatoren Links', position: 'LeftModifiers' },
-            { index: 5, name: 'Modifikatoren Rechts', position: 'RightModifiers' },
-            { index: 6, name: 'Navigation', position: 'Navigation' },
-            { index: 7, name: 'Pfeiltasten', position: 'Arrows' },
-            { index: 8, name: 'Numpad', position: 'Numpad' },
-            { index: 9, name: 'Underglow', position: 'Underglow' },
+            { index: 0, name: 'Zone 1', position: 'Spalte 1' },
+            { index: 1, name: 'Zone 2', position: 'Spalte 2' },
+            { index: 2, name: 'Zone 3', position: 'Spalte 3' },
+            { index: 3, name: 'Zone 4', position: 'Spalte 4' },
+            { index: 4, name: 'Zone 5', position: 'Spalte 5' },
+            { index: 5, name: 'Zone 6', position: 'Spalte 6' },
+            { index: 6, name: 'Zone 7', position: 'Spalte 7' },
+            { index: 7, name: 'Zone 8', position: 'Spalte 8' },
+            { index: 8, name: 'Zone 9', position: 'Spalte 9' },
+            { index: 9, name: 'Zone 10', position: 'Spalte 10' },
           ],
           supports_per_key_rgb: false,
           direct_frame_keys: [],
@@ -494,14 +518,13 @@
       return app.kb ? Math.max(1, app.kb.zone_count) : 10;
     }
 
-    function effectiveZoneIndex(keyZone10) {
-      const zc = zoneCount();
-      if (zc <= 1) return 0;
-      return Math.min(keyZone10, zc - 1);
+    function effectiveZoneIndex(key) {
+      const [, , , kx, , kw] = key;
+      return zoneForKeyCenter(kx, kw, currentFormFactor(), zoneCount());
     }
 
     function previewColorForKey(key) {
-      const [hid, , , x, y, , , z10] = key;
+      const [hid, , , x] = key;
       const mode = app.rgb.mode;
       const b = Math.max(0, Math.min(1, app.rgb.brightness / 100));
       const t = (performance.now() - app.animStart) / 1000;
@@ -512,7 +535,7 @@
         if (app.kb && app.kb.supports_per_key_rgb && app.rgb.key_colors[hid]) {
           hex = app.rgb.key_colors[hid];
         } else {
-          const zIdx = effectiveZoneIndex(z10);
+          const zIdx = effectiveZoneIndex(key);
           hex = app.rgb.zone_colors[zIdx] || app.rgb.color;
         }
       } else if (mode === 'breathing') {
@@ -536,7 +559,7 @@
         const nx = Math.max(0, Math.min(1, x / 23));
         hex = lerpHex(app.rgb.color, app.rgb.color2, nx);
       } else {
-        const zIdx = effectiveZoneIndex(z10);
+        const zIdx = effectiveZoneIndex(key);
         if (app.rgb.zone_colors[zIdx] && mode !== 'static') hex = app.rgb.zone_colors[zIdx];
       }
 
@@ -544,22 +567,30 @@
       return rgbToHex(rgb.r * b, rgb.g * b, rgb.b * b);
     }
 
+    function previewColorForZone(zIdx) {
+      const bounds = zoneBoundsFor(currentFormFactor(), zoneCount());
+      const cx = (bounds[zIdx] + bounds[zIdx + 1]) * 0.5;
+      return previewColorForKey([0, '', '', cx, 0, 0, 0]);
+    }
+
     // Live animation updater for the on-screen keyboard SVG while breathing/spectrum/wave runs.
     let svgKeyElements = [];
-    let svgUnderglowEl = null;
+    let svgZoneBandElements = [];
     setInterval(() => {
-      if (!svgKeyElements.length && !svgUnderglowEl) return;
+      if (!svgKeyElements.length && !svgZoneBandElements.length) return;
       if (!['breathing', 'spectrum', 'wave'].includes(app.rgb.mode)) return;
       if (app.nav === 'engine' && app.kbTab !== 'lighting' && app.nav !== 'prism') return;
       for (const item of svgKeyElements) {
         const col = previewColorForKey(item.key);
         item.glow.setAttribute('fill', col);
-        item.glow.setAttribute('opacity', col === '#000000' ? '0' : '0.48');
+        item.glow.setAttribute('opacity', col === '#000000' ? '0' : '0.36');
+        item.txt.setAttribute('fill', col === '#000000' ? '#7a8494' : col);
       }
-      if (svgUnderglowEl) {
-        const col = previewColorForKey([0xfb, 'UG', 'UG', 11, 6, 1, 1, 9]);
-        svgUnderglowEl.style.background = col;
-        svgUnderglowEl.style.boxShadow = col === '#000000' ? 'none' : `0 0 18px ${col}`;
+      for (const band of svgZoneBandElements) {
+        const col = previewColorForZone(band.zIdx);
+        band.fill.setAttribute('fill', col);
+        band.fill.setAttribute('opacity', col === '#000000' ? '0' : '0.16');
+        band.frame.setAttribute('stroke', col === '#000000' ? '#2c3442' : col);
       }
     }, 65);
 
@@ -737,40 +768,74 @@
       });
 
       svgKeyElements = [];
+      svgZoneBandElements = [];
       const mode = app.nav === 'prism' ? 'lighting' : app.kbTab;
+      const isPerKey = Boolean(app.kb && app.kb.supports_per_key_rgb);
+
+      // Top-right media roller + button housing above the Numpad (Apex 3 / full-size chassis).
+      if (formFactor === 'full') {
+        const mx = 19.0 * UNIT + GAP / 2;
+        const mw = 4.0 * UNIT - GAP;
+        const mh = UNIT - GAP;
+        svg.append(svgEl('rect', {
+          x: mx,
+          y: GAP / 2,
+          width: mw,
+          height: mh,
+          rx: 6,
+          fill: '#11151c',
+          stroke: '#262d3a',
+          'stroke-width': 1.2,
+        }));
+        svg.append(svgEl('rect', {
+          x: mx + 12,
+          y: GAP / 2 + 12,
+          width: 34,
+          height: 12,
+          rx: 4,
+          fill: '#1a202b',
+          stroke: '#364052',
+          'stroke-width': 1,
+        }));
+        svg.append(svgEl('circle', {
+          cx: mx + 64,
+          cy: GAP / 2 + 18,
+          r: 7,
+          fill: '#1a202b',
+          stroke: '#364052',
+          'stroke-width': 1,
+        }));
+      }
 
       for (const k of keys) {
-        const [hid, lblDe, lblUs, kx, ky, kw, kh, z10] = k;
+        const [hid, lblDe, lblUs, kx, ky, kw, kh] = k;
         const x = kx * UNIT + GAP / 2;
         const y = ky * UNIT + GAP / 2;
         const w = kw * UNIT - GAP;
         const h = kh * UNIT - GAP;
-        const zIdx = effectiveZoneIndex(z10);
+        const zIdx = effectiveZoneIndex(k);
 
         const g = svgEl('g', { class: 'gg-key' });
         let isSelected = false;
         if (mode === 'lighting') {
-          isSelected = (app.kb && app.kb.supports_per_key_rgb)
-            ? app.selectedKeys.has(hid)
-            : app.selectedZones.has(zIdx);
+          isSelected = isPerKey ? app.selectedKeys.has(hid) : app.selectedZones.has(zIdx);
         } else if (mode === 'bindings') {
           isSelected = app.keymap.selectedHid === hid;
         } else if (mode === 'actuation') {
           isSelected = app.selectedKeys.has(hid) || app.actuation.pairDraft === hid;
         }
-        if (isSelected) g.classList.add('selected');
-        if (mode === 'lighting' && app.hoverZone === zIdx && !(app.kb && app.kb.supports_per_key_rgb)) {
-          g.classList.add('zone-hover');
-        }
+        if (isSelected && (isPerKey || mode !== 'lighting')) g.classList.add('selected');
 
         const base = svgEl('rect', { class: 'gg-cap-base', x, y, width: w, height: h, rx: 5 });
         let glowFill = '#000000';
         let glowOpacity = '0';
+        let legendFill = '#f3f5f8';
         let subText = '';
 
         if (mode === 'lighting') {
           glowFill = previewColorForKey(k);
-          glowOpacity = glowFill === '#000000' ? '0' : '0.48';
+          glowOpacity = glowFill === '#000000' ? '0' : '0.36';
+          if (glowFill !== '#000000') legendFill = glowFill;
         } else if (mode === 'actuation') {
           const isAnalog = !app.kb || !app.kb.analog_keys.length || app.kb.analog_keys.includes(hid);
           if (isAnalog) {
@@ -815,6 +880,7 @@
           class: `gg-cap-legend${label.length > 4 ? ' sm' : ''}`,
           x: x + w / 2,
           y: y + (subText ? h * 0.44 : h * 0.56),
+          fill: legendFill,
         });
         txt.textContent = label;
 
@@ -830,36 +896,64 @@
         }
 
         g.addEventListener('click', (ev) => handleKeyBoardClick(k, ev));
-        g.addEventListener('mouseenter', () => {
-          if (mode === 'lighting' && !(app.kb && app.kb.supports_per_key_rgb)) {
-            app.hoverZone = zIdx;
-          }
-        });
         svg.append(g);
-        svgKeyElements.push({ key: k, glow, group: g });
+        svgKeyElements.push({ key: k, glow, txt, group: g });
       }
 
-      const stage = el('div', { className: 'gg-board-stage' }, [svg]);
+      // 10 vertical column zone overlays (matching SteelSeries GG's Apex 3 zone layout).
+      if (mode === 'lighting' && !isPerKey) {
+        const zc = zoneCount();
+        const bounds = zoneBoundsFor(formFactor, zc);
+        for (let zIdx = 0; zIdx < zc; zIdx++) {
+          const bx = bounds[zIdx] * UNIT + 1;
+          const bw = (bounds[zIdx + 1] - bounds[zIdx]) * UNIT - 2;
+          const by = 1;
+          const bh = vh - 2;
+          const zCol = previewColorForZone(zIdx);
+          const isSelected = app.selectedZones.has(zIdx);
 
-      // Underglow bar (Zone 9 on Apex 3 10-Zone).
-      if (zoneCount() >= 10 || !app.kb) {
-        const ugColor = mode === 'lighting'
-          ? previewColorForKey([0xfb, 'UG', 'UG', 11, 6, 1, 1, 9])
-          : '#1f2530';
-        svgUnderglowEl = el('div', {
-          className: 'gg-underglow',
-          title: 'Zone 10: Underglow (klicken zum Auswählen / Färben)',
-          style: `background:${ugColor};box-shadow:${ugColor === '#000000' ? 'none' : `0 0 18px ${ugColor}`};`,
-          onclick: (ev) => {
-            if (mode !== 'lighting') return;
-            toggleZoneSelection(9, ev.shiftKey);
-          },
-        });
-        stage.append(svgUnderglowEl);
-      } else {
-        svgUnderglowEl = null;
+          const band = svgEl('g', {
+            class: `gg-zone-band${isSelected ? ' selected' : ''}`,
+          });
+          const titleEl = svgEl('title', {});
+          titleEl.textContent = `Zone ${zIdx + 1} (klicken zum Auswählen · Shift+Klick für Mehrfachauswahl)`;
+
+          const fill = svgEl('rect', {
+            class: 'gg-zone-band-fill',
+            x: bx,
+            y: by,
+            width: bw,
+            height: bh,
+            rx: 5,
+            fill: zCol,
+            opacity: zCol === '#000000' ? '0' : '0.16',
+          });
+          const frame = svgEl('rect', {
+            class: 'gg-zone-band-frame',
+            x: bx,
+            y: by,
+            width: bw,
+            height: bh,
+            rx: 5,
+            stroke: zCol === '#000000' ? '#2c3442' : zCol,
+          });
+          const num = svgEl('text', {
+            class: 'gg-zone-band-num',
+            x: bx + bw - 6,
+            y: bh - 6,
+            'text-anchor': 'end',
+            fill: zCol === '#000000' ? '#7a8494' : zCol,
+          });
+          num.textContent = String(zIdx + 1);
+
+          band.append(titleEl, fill, frame, num);
+          band.addEventListener('click', (ev) => toggleZoneSelection(zIdx, ev.shiftKey));
+          svg.append(band);
+          svgZoneBandElements.push({ zIdx, fill, frame });
+        }
       }
-      return stage;
+
+      return el('div', { className: 'gg-board-stage' }, [svg]);
     }
 
     function toggleZoneSelection(zIdx, multi) {
@@ -877,7 +971,7 @@
     }
 
     async function handleKeyBoardClick(k, ev) {
-      const [hid, , , , , , , z10] = k;
+      const [hid] = k;
       const mode = app.nav === 'prism' ? 'lighting' : app.kbTab;
       if (mode === 'lighting') {
         if (app.kb && app.kb.supports_per_key_rgb) {
@@ -898,7 +992,7 @@
             showToast(e.message, 'err');
           }
         } else {
-          toggleZoneSelection(effectiveZoneIndex(z10), ev.shiftKey);
+          toggleZoneSelection(effectiveZoneIndex(k), ev.shiftKey);
         }
       } else if (mode === 'bindings') {
         app.keymap.selectedHid = hid;

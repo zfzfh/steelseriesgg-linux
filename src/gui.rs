@@ -795,29 +795,49 @@ fn keyboard_capabilities(kb: &KeyboardHandle) -> KeyboardCapabilitiesSummary {
             .get_zone_mapping()
             .cloned()
             .or_else(|| fallback.get_mapping(pid).cloned());
-        let zones = zone_map.map_or_else(
-            || {
-                (0..zc)
-                    .map(|i| ZoneSummary {
-                        index: i,
-                        name: format!("Zone {}", i + 1),
-                        position: "Custom".to_string(),
-                        led_count: 10,
-                    })
-                    .collect()
-            },
-            |m| {
-                m.zones
-                    .into_iter()
-                    .map(|z| ZoneSummary {
-                        index: z.index,
-                        name: z.name,
-                        position: z.position.to_string(),
-                        led_count: z.led_count,
-                    })
-                    .collect()
-            },
-        );
+        let zones = if pid == product_ids::APEX_3 {
+            (0..10)
+                .map(|i| ZoneSummary {
+                    index: i,
+                    name: format!("Zone {}", i + 1),
+                    position: format!("Column {}", i + 1),
+                    led_count: 10,
+                })
+                .collect()
+        } else if pid == product_ids::APEX_3_TKL {
+            (0..8)
+                .map(|i| ZoneSummary {
+                    index: i,
+                    name: format!("Zone {}", i + 1),
+                    position: format!("Column {}", i + 1),
+                    led_count: 11,
+                })
+                .collect()
+        } else {
+            zone_map.map_or_else(
+                || {
+                    (0..zc)
+                        .map(|i| ZoneSummary {
+                            index: i,
+                            name: format!("Zone {}", i + 1),
+                            position: "Custom".to_string(),
+                            led_count: 10,
+                        })
+                        .collect()
+                },
+                |m| {
+                    m.zones
+                        .into_iter()
+                        .map(|z| ZoneSummary {
+                            index: z.index,
+                            name: z.name,
+                            position: z.position.to_string(),
+                            led_count: z.led_count,
+                        })
+                        .collect()
+                },
+            )
+        };
         let direct_keys = dev.direct_frame_keys().map(|s| s.to_vec()).unwrap_or_default();
         let per_key = !direct_keys.is_empty() || dev.supports_per_key_rgb();
         let onboard = dev.supports_onboard_profile() || caps.is_some_and(|c| c.profile_read);
@@ -1322,30 +1342,34 @@ async fn rgb_zones(State(state): State<Arc<GuiState>>, headers: HeaderMap, Json(
     res
 }
 
-/// Map a USB HID usage code to an approximate zone index on a 10-zone (Apex 3) or 8-zone (Apex 3 TKL) layout.
+/// Map a USB HID usage code to its left-to-right vertical column zone index on Apex 3 (10 zones) or TKL (8 zones).
 fn zone_index_for_hid(hid: u8, zone_count: usize) -> usize {
     if zone_count <= 1 {
         return 0;
     }
-    // 10-zone (Apex 3): 0=F-row, 1=MainL, 2=MainC, 3=MainR, 4=ModL, 5=ModR, 6=Nav, 7=Arrows, 8=Numpad, 9=Underglow
-    // 8-zone (Apex 3 TKL): 0=F-row, 1=MainL, 2=MainC, 3=MainR, 4=ModL, 5=ModR, 6=Nav, 7=Arrows
-    let z = match hid {
-        0xFB => 9,
-        0x53..=0x63 | 0x67 => 8,
-        0x4F..=0x52 => 7,
-        0x46..=0x4E => 6,
-        0xE4..=0xE7 | 0x65 | 0xF0 => 5,
-        0xE0..=0xE3 => 4,
-        0x29 | 0x3A..=0x45 => 0,
-        // Main left: `, 1-4, Tab, Q-R, Caps, A-F, Z-V, ISO-\
-        0x35 | 0x1E..=0x21 | 0x2B | 0x14 | 0x1A | 0x08 | 0x15 | 0x39 | 0x04 | 0x16 | 0x07 | 0x09 | 0x64 | 0x1D
-        | 0x1B | 0x06 | 0x19 => 1,
-        // Main center: 5-7, T-U, G-J, B-M, Space
-        0x22..=0x24 | 0x17 | 0x1C | 0x18 | 0x0A | 0x0B | 0x0D | 0x05 | 0x11 | 0x10 | 0x2C => 2,
-        // Main right: 8-0, -, =, Bksp, I-P, [, ], \, K-L, ;, ', #, Enter, , . /
-        _ => 3,
+    let col_10 = match hid {
+        // Zone 1 (0): Esc, `, 1, Tab, Caps, LShift, ISO-\, LCtrl
+        0x29 | 0x35 | 0x1E | 0x2B | 0x39 | 0xE1 | 0x64 | 0xE0 => 0,
+        // Zone 2 (1): F1-F2, 2-3, Q-E, A-D, Y-X, LWin, LAlt
+        0x3A | 0x3B | 0x1F | 0x20 | 0x14 | 0x1A | 0x08 | 0x04 | 0x16 | 0x07 | 0x1D | 0x1B | 0xE3 | 0xE2 => 1,
+        // Zone 3 (2): F3-F4, 4-6, R-T, F-G, C-B
+        0x3C | 0x3D | 0x21 | 0x22 | 0x23 | 0x15 | 0x17 | 0x09 | 0x0A | 0x06 | 0x19 | 0x05 => 2,
+        // Zone 4 (3): F5-F6, 7-8, Z-U, H-J, N-M, Space
+        0x3E | 0x3F | 0x24 | 0x25 | 0x1C | 0x18 | 0x0B | 0x0D | 0x11 | 0x10 | 0x2C => 3,
+        // Zone 5 (4): F7-F8, 9-0, I-O, K-L, comma, period, RAlt
+        0x40 | 0x41 | 0x26 | 0x27 | 0x0C | 0x12 | 0x0E | 0x0F | 0x36 | 0x37 | 0xE6 => 4,
+        // Zone 6 (5): F9-F10, minus, equal, P, [, semicolon, quote, slash, RWin, SS
+        0x42 | 0x43 | 0x2D | 0x2E | 0x13 | 0x2F | 0x33 | 0x34 | 0x38 | 0xE7 | 0xF0 => 5,
+        // Zone 7 (6): F11-F12, Bksp, ], \, #, Enter, RShift, Menu, RCtrl
+        0x44 | 0x45 | 0x2A | 0x30 | 0x31 | 0x32 | 0x28 | 0xE5 | 0x65 | 0xE4 => 6,
+        // Zone 8 (7): PrtSc-Pause, Ins-PgDn, Arrows
+        0x46..=0x52 => 7,
+        // Zone 9 (8): NumLock, Num/, Num7, Num8, Num4, Num5, Num1, Num2, Num0
+        0x53 | 0x54 | 0x5F | 0x60 | 0x5C | 0x5D | 0x59 | 0x5A | 0x62 => 8,
+        // Zone 10 (9): Num*, Num-, Num9, Num+, Num6, Num3, Num., NumEnter, Media
+        _ => 9,
     };
-    z.min(zone_count - 1)
+    col_10.min(zone_count - 1)
 }
 
 async fn rgb_per_key(State(state): State<Arc<GuiState>>, headers: HeaderMap, Json(body): Json<PerKeyBody>) -> Response {
@@ -2689,18 +2713,18 @@ mod tests {
 
     #[test]
     fn apex3_zone_mapping_covers_all_10_zones() {
-        assert_eq!(zone_index_for_hid(0x3A, 10), 0); // F1 -> Function row
-        assert_eq!(zone_index_for_hid(0x1A, 10), 1); // W -> Main Left
-        assert_eq!(zone_index_for_hid(0x2C, 10), 2); // Space -> Main Center
-        assert_eq!(zone_index_for_hid(0x28, 10), 3); // Enter -> Main Right
-        assert_eq!(zone_index_for_hid(0xE0, 10), 4); // LCtrl -> Mod Left
-        assert_eq!(zone_index_for_hid(0xE4, 10), 5); // RCtrl -> Mod Right
-        assert_eq!(zone_index_for_hid(0x49, 10), 6); // Ins -> Nav
-        assert_eq!(zone_index_for_hid(0x52, 10), 7); // Up -> Arrows
-        assert_eq!(zone_index_for_hid(0x5F, 10), 8); // Num7 -> Numpad
-        assert_eq!(zone_index_for_hid(0xFB, 10), 9); // Logo/Underglow
+        assert_eq!(zone_index_for_hid(0x29, 10), 0); // Esc -> Zone 1
+        assert_eq!(zone_index_for_hid(0x1A, 10), 1); // W -> Zone 2
+        assert_eq!(zone_index_for_hid(0x15, 10), 2); // R -> Zone 3
+        assert_eq!(zone_index_for_hid(0x2C, 10), 3); // Space -> Zone 4
+        assert_eq!(zone_index_for_hid(0x40, 10), 4); // F7 -> Zone 5
+        assert_eq!(zone_index_for_hid(0xF0, 10), 5); // SS -> Zone 6
+        assert_eq!(zone_index_for_hid(0x28, 10), 6); // Enter -> Zone 7
+        assert_eq!(zone_index_for_hid(0x52, 10), 7); // Up -> Zone 8
+        assert_eq!(zone_index_for_hid(0x5F, 10), 8); // Num7 -> Zone 9
+        assert_eq!(zone_index_for_hid(0x58, 10), 9); // NumEnter -> Zone 10
         // TKL clamps to 8 zones
-        assert_eq!(zone_index_for_hid(0xFB, 8), 7);
+        assert_eq!(zone_index_for_hid(0x58, 8), 7);
     }
 
     use axum::http::HeaderValue;

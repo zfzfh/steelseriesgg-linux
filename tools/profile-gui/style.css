@@ -829,6 +829,13 @@ body.gg-mode .gg-shell {
   pointer-events: none;
 }
 
+.gg-zone-band { cursor: pointer; }
+.gg-zone-band-fill { pointer-events: all; transition: fill 90ms linear, opacity 90ms linear; }
+.gg-zone-band-frame { fill: transparent; stroke-width: 1.75; pointer-events: none; transition: stroke 100ms ease, stroke-width 100ms ease; }
+.gg-zone-band.selected .gg-zone-band-frame { stroke: #ffffff !important; stroke-width: 2.5; }
+.gg-zone-band:hover .gg-zone-band-frame { stroke-width: 2.25; }
+.gg-zone-band-num { font: 700 10px var(--mono); pointer-events: none; opacity: 0.9; }
+
 .gg-underglow {
   height: 10px;
   border-radius: 6px;
