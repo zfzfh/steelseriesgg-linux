@@ -267,6 +267,27 @@ struct EffectBody {
     brightness: Option<u8>,
 }
 
+#[derive(Clone, Deserialize)]
+struct PatternBody {
+    behavior: String,
+    #[serde(default)]
+    direction: Option<String>,
+    #[serde(default)]
+    order: Option<Vec<usize>>,
+    #[serde(default)]
+    colors: Option<Vec<String>>,
+    #[serde(default)]
+    bg_color: Option<String>,
+    #[serde(default)]
+    transition: Option<String>,
+    #[serde(default)]
+    speed: Option<f32>,
+    #[serde(default)]
+    width: Option<usize>,
+    #[serde(default)]
+    brightness: Option<u8>,
+}
+
 #[derive(Deserialize)]
 struct HeadsetBody {
     value: u8,
@@ -619,6 +640,7 @@ fn router(state: Arc<GuiState>) -> Router {
         .route("/api/rgb/zones", post(rgb_zones))
         .route("/api/rgb/per-key", post(rgb_per_key))
         .route("/api/rgb/effect", post(rgb_effect))
+        .route("/api/rgb/pattern", post(rgb_pattern))
         .route("/api/rgb/release", post(rgb_release))
         .route("/api/actuation/set", post(actuation_set))
         .route("/api/actuation/set-keys", post(actuation_set_keys))
@@ -1712,6 +1734,355 @@ async fn rgb_effect(
         snap.direction = body.direction.clone().unwrap_or_else(|| "ltr".to_string());
     }
     apply_effect_internal(&state, kb, effect, brightness).await
+}
+
+fn lerp_rgb(a: Color, b: Color, t: f32) -> Color {
+    let f = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 {
+        let xf = f32::from(x);
+        let yf = f32::from(y);
+        (xf + (yf - xf) * f).round().clamp(0.0, 255.0) as u8
+    };
+    Color::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b))
+}
+
+fn clean_zone_order(raw: Option<&[usize]>, zone_count: usize, direction: &str) -> Vec<usize> {
+    if zone_count == 0 {
+        return Vec::new();
+    }
+    if direction == "custom"
+        && let Some(list) = raw
+    {
+        let mut seen = vec![false; zone_count];
+        let mut out = Vec::with_capacity(zone_count);
+        for &idx in list {
+            if idx < zone_count && !seen[idx] {
+                seen[idx] = true;
+                out.push(idx);
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    if direction == "rtl" {
+        (0..zone_count).rev().collect()
+    } else {
+        (0..zone_count).collect()
+    }
+}
+
+fn evaluate_pattern_colors(
+    zone_count: usize,
+    elapsed_secs: f32,
+    behavior: &str,
+    direction: &str,
+    order: Option<&[usize]>,
+    palette: &[Color],
+    bg: Color,
+    smooth: bool,
+    speed: f32,
+    width: usize,
+) -> Vec<Color> {
+    let n = zone_count.max(1);
+    let pal = if palette.is_empty() { &[Color::ORANGE][..] } else { palette };
+    let slots = clean_zone_order(order, n, direction);
+    let slot_len = slots.len().max(1);
+    let mut slot_pos = vec![None; n];
+    for (k, &z) in slots.iter().enumerate() {
+        slot_pos[z] = Some(k);
+    }
+
+    let w_usize = width.clamp(1, 5);
+    let w = w_usize as f32;
+    let spd = speed.clamp(0.1, 5.0);
+    let mut out = vec![bg; n];
+
+    for (z, out_col) in out.iter_mut().enumerate() {
+        let Some(k) = slot_pos[z] else {
+            continue;
+        };
+        let pos = match direction {
+            "center_out" => {
+                let mid = (n.saturating_sub(1)) as f32 * 0.5;
+                if mid <= 0.0 { 0.0 } else { ((z as f32) - mid).abs() / mid }
+            }
+            "out_center" => {
+                let mid = (n.saturating_sub(1)) as f32 * 0.5;
+                if mid <= 0.0 { 0.0 } else { 1.0 - ((z as f32) - mid).abs() / mid }
+            }
+            _ => {
+                if slot_len <= 1 {
+                    0.0
+                } else {
+                    k as f32 / (slot_len - 1) as f32
+                }
+            }
+        };
+
+        let c = match behavior {
+            "scanner" => {
+                let prog = (elapsed_secs * spd * 1.1).rem_euclid(2.0);
+                let head_norm = if prog <= 1.0 { prog } else { 2.0 - prog };
+                let head_idx = if direction == "bounce" {
+                    head_norm * (slot_len.saturating_sub(1)) as f32
+                } else {
+                    (elapsed_secs * spd * slot_len as f32).rem_euclid(slot_len as f32)
+                };
+                let mut dist = (k as f32 - head_idx).abs();
+                if direction != "bounce" && slot_len > 1 {
+                    dist = dist.min(slot_len as f32 - dist);
+                }
+                let intensity = if smooth {
+                    (1.0 - dist / w).clamp(0.0, 1.0)
+                } else if dist <= (w - 0.5) * 0.5 {
+                    1.0
+                } else {
+                    0.0
+                };
+                let cycle = ((elapsed_secs * spd * 0.55) as usize) % pal.len();
+                lerp_rgb(bg, pal[cycle], intensity)
+            }
+            "chase" => {
+                let step = (elapsed_secs * spd * 3.5).rem_euclid(slot_len as f32);
+                let mut dist = if direction == "bounce" {
+                    let p = (elapsed_secs * spd * 1.2).rem_euclid(2.0);
+                    let hn = if p <= 1.0 { p } else { 2.0 - p };
+                    (k as f32 - hn * (slot_len.saturating_sub(1)) as f32).abs()
+                } else {
+                    (k as f32 - step).rem_euclid(slot_len as f32)
+                };
+                if dist > (slot_len as f32) * 0.5 && direction != "bounce" {
+                    dist = slot_len as f32 - dist;
+                }
+                let idx = (k + (elapsed_secs * spd) as usize) % pal.len();
+                if smooth {
+                    let amt = (1.0 - dist / w).clamp(0.0, 1.0);
+                    lerp_rgb(bg, pal[idx], amt)
+                } else if dist < w * 0.5 {
+                    pal[idx]
+                } else {
+                    bg
+                }
+            }
+            "pulse" => {
+                let raw = (elapsed_secs * spd * 2.4 + pos * w * 0.4).sin() * 0.5 + 0.5;
+                let amt = if smooth { raw } else if raw >= 0.5 { 1.0 } else { 0.0 };
+                let cycle = ((elapsed_secs * spd * 0.38) as usize) % pal.len();
+                lerp_rgb(bg, pal[cycle], amt)
+            }
+            "step" => {
+                let tick = elapsed_secs * spd * 2.2;
+                let step_i = tick.floor() as usize;
+                let frac = if smooth { tick.fract() } else { 0.0 };
+                let c_cur = pal[(k + step_i) % pal.len()];
+                let c_nxt = pal[(k + step_i + 1) % pal.len()];
+                lerp_rgb(c_cur, c_nxt, frac)
+            }
+            "alternate" => {
+                let grp = (k / w_usize) % 2;
+                let tick = elapsed_secs * spd * 2.4;
+                let flip = (tick.floor() as usize + grp) % 2;
+                let c_a = pal[0];
+                let c_b = if pal.len() > 1 { pal[1] } else { bg };
+                if smooth {
+                    let s = (tick * std::f32::consts::PI).sin().abs();
+                    lerp_rgb(if flip == 0 { c_a } else { c_b }, if flip == 0 { c_b } else { c_a }, 1.0 - s)
+                } else if flip == 0 {
+                    c_a
+                } else {
+                    c_b
+                }
+            }
+            "sparkle" => {
+                let period = 0.7 / spd;
+                let slot_t = elapsed_secs / period + ((k as f32) * 0.618_034);
+                let bucket = slot_t.floor() as usize;
+                let frac = slot_t.fract();
+                let hash = ((k.wrapping_mul(37) + bucket.wrapping_mul(17)) % 100) as f32;
+                let threshold = (w * 16.0).min(85.0);
+                if hash < threshold {
+                    let env = if smooth { (frac * std::f32::consts::PI).sin() } else { 1.0 };
+                    lerp_rgb(bg, pal[(k + bucket) % pal.len()], env)
+                } else {
+                    bg
+                }
+            }
+            _ => {
+                // Default "wave": multi-color flowing wave across chosen order & direction.
+                let phase = if direction == "bounce" {
+                    let p = (elapsed_secs * spd * 0.6 + pos).rem_euclid(2.0);
+                    if p <= 1.0 { p } else { 2.0 - p }
+                } else {
+                    (elapsed_secs * spd * 0.45 + pos).rem_euclid(1.0)
+                };
+                let scaled = phase * pal.len() as f32;
+                let idx = (scaled.floor() as usize) % pal.len();
+                let next = (idx + 1) % pal.len();
+                let f = if smooth { scaled.fract() } else { 0.0 };
+                lerp_rgb(pal[idx], pal[next], f)
+            }
+        };
+        *out_col = c;
+    }
+    out
+}
+
+fn spawn_pattern_loop(
+    state: &Arc<GuiState>,
+    kb: Arc<KeyboardHandle>,
+    behavior: String,
+    direction: String,
+    order: Option<Vec<usize>>,
+    palette: Vec<Color>,
+    bg: Color,
+    smooth: bool,
+    speed: f32,
+    width: usize,
+    brightness: u8,
+) {
+    let gen = stop_animation(state);
+    state.rgb_state.lock().running = true;
+
+    let zone_count = kb.device.lock().zone_count().max(zone_count_for_product_id(kb.info.product_id)).max(1);
+    let direct_keys = kb.device.lock().direct_frame_keys();
+    let state_weak = Arc::downgrade(state);
+    let anim_gen = state.anim_gen.clone();
+
+    let handle = tokio::spawn(async move {
+        if direct_keys.is_none() {
+            let kb_b = kb.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let runtime = tokio::runtime::Handle::current();
+                let mut dev = kb_b.device.lock();
+                let _ = runtime.block_on(dev.set_brightness(brightness.min(100)));
+            })
+            .await;
+        }
+        let started = std::time::Instant::now();
+        let interval_dur = if direct_keys.is_some() {
+            DIRECT_FRAME_INTERVAL
+        } else {
+            ZONE_ANIM_INTERVAL
+        };
+        let mut ticks = tokio::time::interval(interval_dur);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            ticks.tick().await;
+            if anim_gen.load(Ordering::SeqCst) != gen {
+                break;
+            }
+            let elapsed = started.elapsed().as_secs_f32();
+            let zone_colors = evaluate_pattern_colors(
+                zone_count,
+                elapsed,
+                &behavior,
+                &direction,
+                order.as_deref(),
+                &palette,
+                bg,
+                smooth,
+                speed,
+                width,
+            );
+            if let Some(s) = state_weak.upgrade() {
+                s.rgb_state.lock().zone_colors = zone_colors.iter().copied().map(format_hex).collect();
+            }
+
+            let kb_tick = kb.clone();
+            let current_b = state_weak
+                .upgrade()
+                .map_or(brightness, |s| s.rgb_state.lock().brightness)
+                .min(100);
+            let res = if let Some(keys) = direct_keys {
+                let frame: Vec<(u8, Color)> = keys
+                    .iter()
+                    .map(|&hid| (hid, zone_colors[zone_index_for_hid(hid, zone_count)]))
+                    .collect();
+                let b_f32 = f32::from(current_b) / 100.0;
+                tokio::task::spawn_blocking(move || {
+                    let runtime = tokio::runtime::Handle::current();
+                    let mut dev = kb_tick.device.lock();
+                    runtime.block_on(dev.stream_direct_frame(&frame, Some(b_f32)))
+                })
+                .await
+            } else {
+                tokio::task::spawn_blocking(move || {
+                    let runtime = tokio::runtime::Handle::current();
+                    let mut dev = kb_tick.device.lock();
+                    runtime.block_on(dev.set_zone_colors(&zone_colors))
+                })
+                .await
+            };
+            if !matches!(res, Ok(Ok(()))) {
+                break;
+            }
+        }
+    });
+    *state.anim_abort.lock() = Some(handle.abort_handle());
+}
+
+async fn rgb_pattern(
+    State(state): State<Arc<GuiState>>,
+    headers: HeaderMap,
+    Json(body): Json<PatternBody>,
+) -> Response {
+    if !authorized(&state, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(kb) = active_keyboard(&state) else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "no keyboard is connected");
+    };
+    let palette: Vec<Color> = match &body.colors {
+        Some(list) if !list.is_empty() => {
+            let mut parsed = Vec::with_capacity(list.len());
+            for raw in list {
+                let Some(c) = parse_color_str(raw) else {
+                    return error_response(StatusCode::BAD_REQUEST, format!("Invalid color: {raw}"));
+                };
+                parsed.push(c);
+            }
+            parsed
+        }
+        _ => Color::RAINBOW_COLORS.to_vec(),
+    };
+    let bg = match body.bg_color.as_deref() {
+        Some(raw) => match parse_color_str(raw) {
+            Some(c) => c,
+            None => return error_response(StatusCode::BAD_REQUEST, format!("Invalid bg_color: {raw}")),
+        },
+        None => Color::BLACK,
+    };
+    let behavior = body.behavior.to_ascii_lowercase();
+    let direction = body.direction.clone().unwrap_or_else(|| "ltr".to_string());
+    let smooth = body.transition.as_deref() != Some("sharp");
+    let speed = body.speed.unwrap_or(1.0).clamp(0.1, 5.0);
+    let width = body.width.unwrap_or(2).clamp(1, 5);
+    let brightness = body.brightness.unwrap_or_else(|| state.rgb_state.lock().brightness).min(100);
+
+    {
+        let mut snap = state.rgb_state.lock();
+        snap.mode = "pattern".to_string();
+        snap.brightness = brightness;
+        snap.colors = palette.iter().copied().map(format_hex).collect();
+        snap.speed = speed;
+        snap.direction = direction.clone();
+    }
+    spawn_pattern_loop(
+        &state,
+        kb,
+        behavior,
+        direction,
+        body.order,
+        palette,
+        bg,
+        smooth,
+        speed,
+        width,
+        brightness,
+    );
+    Json(serde_json::json!({ "ok": true, "running": true })).into_response()
 }
 
 async fn rgb_release(State(state): State<Arc<GuiState>>, headers: HeaderMap) -> Response {
@@ -2907,5 +3278,38 @@ mod tests {
             assert!(reply.starts_with("HTTP/1.1 503"), "authorised, but no headset: {reply}");
         }
         assert!(overview.contains("\"headset\":null"), "{overview}");
+    }
+
+    #[test]
+    fn pattern_evaluator_supports_custom_order_and_behaviors() {
+        let pal = vec![Color::RED, Color::BLUE];
+        for behavior in ["wave", "scanner", "chase", "pulse", "step", "alternate", "sparkle"] {
+            let cols = evaluate_pattern_colors(
+                10,
+                0.75,
+                behavior,
+                "custom",
+                Some(&[9, 0, 8, 1, 7, 2, 6, 3, 5, 4]),
+                &pal,
+                Color::BLACK,
+                true,
+                1.5,
+                2,
+            );
+            assert_eq!(cols.len(), 10, "behavior={behavior}");
+        }
+        let partial = evaluate_pattern_colors(
+            10,
+            0.0,
+            "pulse",
+            "custom",
+            Some(&[0, 1]),
+            &[Color::ORANGE],
+            Color::BLACK,
+            false,
+            1.0,
+            1,
+        );
+        assert_eq!(partial[5], Color::BLACK);
     }
 }

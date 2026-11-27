@@ -20,6 +20,30 @@
     { name: 'Inferno', mode: 'zones', colors: ['#FF0000', '#FF3300', '#FF6600', '#FF3300', '#CC0000', '#CC0000', '#FFAA00', '#FF4400', '#FF2200', '#FF3300'] },
     { name: 'Matrix', mode: 'zones', colors: ['#00FF44', '#00CC33', '#00FF66', '#00CC33', '#009922', '#009922', '#00FF88', '#00FF44', '#00BB33', '#00FF44'] },
     { name: 'Prism Rainbow', mode: 'zones', colors: ['#FF0000', '#FF7700', '#FFFF00', '#00FF00', '#FF0088', '#0088FF', '#00FFFF', '#0044FF', '#9D00FF', '#FF00AA'] },
+    { name: 'Nordic Ice', mode: 'zones', colors: ['#E6F7FF', '#B3E5FF', '#7AD4FF', '#4DC3FF', '#00AAFF', '#00AAFF', '#4DC3FF', '#7AD4FF', '#B3E5FF', '#E6F7FF'] },
+    { name: 'Sunset', mode: 'zones', colors: ['#4A0080', '#7B0099', '#B8006E', '#E62E45', '#FF5522', '#FF7700', '#FF9900', '#FFB800', '#FFD000', '#FFE666'] },
+    { name: 'WASD Gaming', mode: 'zones', colors: ['#1A2230', '#FF5200', '#FF5200', '#1A2230', '#1A2230', '#1A2230', '#00D4FF', '#00D4FF', '#1A2230', '#1A2230'] },
+    { name: 'Toxic Acid', mode: 'zones', colors: ['#AAFF00', '#55FF00', '#00FF66', '#00FFAA', '#9D00FF', '#7700FF', '#00FFAA', '#00FF66', '#55FF00', '#AAFF00'] },
+    {
+      name: 'Knight Rider',
+      mode: 'pattern',
+      pattern: { behavior: 'scanner', direction: 'bounce', order: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], colors: ['#FF0011', '#FF4400'], bgColor: '#120004', transition: 'smooth', speed: 1.4, width: 2 },
+    },
+    {
+      name: 'Cyber Lauflicht',
+      mode: 'pattern',
+      pattern: { behavior: 'chase', direction: 'ltr', order: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], colors: ['#00FFC8', '#0088FF', '#9D00FF'], bgColor: '#040812', transition: 'smooth', speed: 1.5, width: 3 },
+    },
+    {
+      name: 'Mitte Explosion',
+      mode: 'pattern',
+      pattern: { behavior: 'wave', direction: 'center_out', order: [5, 6, 4, 7, 3, 8, 2, 9, 1, 10], colors: ['#FF5200', '#FFB800', '#FF0066', '#7700FF'], bgColor: '#000000', transition: 'smooth', speed: 1.2, width: 2 },
+    },
+    {
+      name: 'Polizei / Alarm',
+      mode: 'pattern',
+      pattern: { behavior: 'alternate', direction: 'ltr', order: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], colors: ['#FF0022', '#0055FF'], bgColor: '#000000', transition: 'sharp', speed: 1.8, width: 5 },
+    },
   ];
 
   // 10 vertical RGB zone strips of the Apex 3 (left-to-right across the 23-unit full-size board),
@@ -337,9 +361,20 @@
         brightness: 100,
         speed: 1.0,
         direction: 'ltr',
+        pattern: {
+          behavior: 'scanner',
+          direction: 'bounce',
+          order: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+          colors: ['#FF5200', '#00D4FF', '#9D00FF'],
+          bgColor: '#000000',
+          transition: 'smooth',
+          speed: 1.2,
+          width: 2,
+        },
         running: false,
       },
       selectedZones: new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+      multiSelect: true,
       selectedKeys: new Set(),
       hoverZone: null,
       actuation: {
@@ -399,6 +434,7 @@
         spectrum: 'Spektrum',
         wave: 'Welle',
         gradient: 'Verlauf',
+        pattern: 'Eigenes Muster',
         off: 'Aus',
       };
       return map[m] || m;
@@ -412,6 +448,14 @@
       if (Array.isArray(m.colors) && m.colors.length) app.rgb.colors = m.colors.slice();
       if (typeof m.speed === 'number') app.rgb.speed = m.speed;
       if (m.direction) app.rgb.direction = m.direction;
+      if (m.pattern) {
+        app.rgb.pattern = {
+          ...app.rgb.pattern,
+          ...m.pattern,
+          order: Array.isArray(m.pattern.order) ? m.pattern.order.slice() : app.rgb.pattern.order.slice(),
+          colors: Array.isArray(m.pattern.colors) ? m.pattern.colors.slice() : app.rgb.pattern.colors.slice(),
+        };
+      }
       if (Array.isArray(m.zone_colors) && m.zone_colors.length) {
         const zc = zoneCount();
         app.rgb.zone_colors = Array.from({ length: zc }, (_, i) => m.zone_colors[i % m.zone_colors.length]);
@@ -419,10 +463,12 @@
       if (app.rgb.mode === 'custom') {
         await sendZones(app.rgb.zone_colors);
         render();
+      } else if (app.rgb.mode === 'pattern') {
+        await sendPattern();
       } else {
         await sendEffect({});
       }
-      showToast(`Eigener Modus "${m.name}" aktiv`, 'ok');
+      showToast(`Modus "${m.name}" aktiv`, 'ok');
     }
 
     function showToast(text, kind) {
@@ -572,6 +618,119 @@
       return zoneForKeyCenter(kx, kw, currentFormFactor(), zoneCount());
     }
 
+    function buildPatternSlots(n, cfg) {
+      if (cfg.direction === 'custom' && Array.isArray(cfg.order)) {
+        const seen = new Set();
+        const out = [];
+        for (const raw of cfg.order) {
+          const idx = Math.round(Number(raw)) - 1;
+          if (Number.isFinite(idx) && idx >= 0 && idx < n && !seen.has(idx)) {
+            seen.add(idx);
+            out.push(idx);
+          }
+        }
+        if (out.length) return out;
+      }
+      const seq = Array.from({ length: n }, (_, i) => i);
+      return cfg.direction === 'rtl' ? seq.reverse() : seq;
+    }
+
+    function evaluatePatternZone(zIdx, n, t, cfg) {
+      const pal = (cfg.colors && cfg.colors.length) ? cfg.colors : ['#FF5200'];
+      const bg = cfg.bgColor || '#000000';
+      const smooth = cfg.transition !== 'sharp';
+      const spd = Math.max(0.1, Math.min(5.0, Number(cfg.speed) || 1.0));
+      const w = Math.max(1, Math.min(5, Number(cfg.width) || 2));
+      const slots = buildPatternSlots(n, cfg);
+      const k = slots.indexOf(zIdx);
+      if (k < 0) return bg;
+
+      const L = slots.length;
+      const mid = (n - 1) * 0.5;
+      const pos = cfg.direction === 'center_out'
+        ? (mid <= 0 ? 0 : Math.abs(zIdx - mid) / mid)
+        : cfg.direction === 'out_center'
+          ? (mid <= 0 ? 0 : 1 - Math.abs(zIdx - mid) / mid)
+          : (L <= 1 ? 0 : k / (L - 1));
+
+      const beh = cfg.behavior || 'wave';
+      if (beh === 'scanner') {
+        const prog = ((t * spd * 1.1) % 2 + 2) % 2;
+        const headNorm = prog <= 1 ? prog : 2 - prog;
+        const headIdx = cfg.direction === 'bounce'
+          ? headNorm * Math.max(0, L - 1)
+          : (t * spd * L) % L;
+        let dist = Math.abs(k - headIdx);
+        if (cfg.direction !== 'bounce' && L > 1) dist = Math.min(dist, L - dist);
+        const intensity = smooth ? Math.max(0, Math.min(1, 1 - dist / w)) : (dist <= (w - 0.5) * 0.5 ? 1 : 0);
+        const cycle = Math.floor(t * spd * 0.55) % pal.length;
+        return lerpHex(bg, pal[cycle], intensity);
+      }
+      if (beh === 'chase') {
+        const step = (t * spd * 3.5) % L;
+        let dist;
+        if (cfg.direction === 'bounce') {
+          const p = ((t * spd * 1.2) % 2 + 2) % 2;
+          const hn = p <= 1 ? p : 2 - p;
+          dist = Math.abs(k - hn * Math.max(0, L - 1));
+        } else {
+          dist = ((k - step) % L + L) % L;
+          if (dist > L * 0.5) dist = L - dist;
+        }
+        const col = pal[(k + Math.floor(t * spd)) % pal.length];
+        if (smooth) return lerpHex(bg, col, Math.max(0, Math.min(1, 1 - dist / w)));
+        return dist < w * 0.5 ? col : bg;
+      }
+      if (beh === 'pulse') {
+        const raw = Math.sin(t * spd * 2.4 + pos * w * 0.4) * 0.5 + 0.5;
+        const amt = smooth ? raw : (raw >= 0.5 ? 1 : 0);
+        const cycle = Math.floor(t * spd * 0.38) % pal.length;
+        return lerpHex(bg, pal[cycle], amt);
+      }
+      if (beh === 'step') {
+        const tick = t * spd * 2.2;
+        const stepI = Math.floor(tick);
+        const frac = smooth ? (tick - stepI) : 0;
+        return lerpHex(pal[(k + stepI) % pal.length], pal[(k + stepI + 1) % pal.length], frac);
+      }
+      if (beh === 'alternate') {
+        const grp = Math.floor(k / w) % 2;
+        const tick = t * spd * 2.4;
+        const flip = (Math.floor(tick) + grp) % 2;
+        const cA = pal[0];
+        const cB = pal.length > 1 ? pal[1] : bg;
+        if (smooth) {
+          const s = Math.abs(Math.sin(tick * Math.PI));
+          return lerpHex(flip === 0 ? cA : cB, flip === 0 ? cB : cA, 1 - s);
+        }
+        return flip === 0 ? cA : cB;
+      }
+      if (beh === 'sparkle') {
+        const period = 0.7 / spd;
+        const slotT = t / period + k * 0.618034;
+        const bucket = Math.floor(slotT);
+        const frac = slotT - bucket;
+        const hash = (k * 37 + bucket * 17) % 100;
+        if (hash < Math.min(85, w * 16)) {
+          const env = smooth ? Math.sin(frac * Math.PI) : 1;
+          return lerpHex(bg, pal[(k + bucket) % pal.length], env);
+        }
+        return bg;
+      }
+      // wave
+      let phase;
+      if (cfg.direction === 'bounce') {
+        const p = ((t * spd * 0.6 + pos) % 2 + 2) % 2;
+        phase = p <= 1 ? p : 2 - p;
+      } else {
+        phase = ((t * spd * 0.45 + pos) % 1 + 1) % 1;
+      }
+      const scaled = phase * pal.length;
+      const idx = Math.floor(scaled) % pal.length;
+      const next = (idx + 1) % pal.length;
+      return lerpHex(pal[idx], pal[next], smooth ? (scaled - Math.floor(scaled)) : 0);
+    }
+
     function previewColorForKey(key) {
       const [hid, , , x] = key;
       const mode = app.rgb.mode;
@@ -587,6 +746,8 @@
           const zIdx = effectiveZoneIndex(key);
           hex = app.rgb.zone_colors[zIdx] || app.rgb.color;
         }
+      } else if (mode === 'pattern') {
+        hex = evaluatePatternZone(effectiveZoneIndex(key), zoneCount(), t, app.rgb.pattern);
       } else if (mode === 'breathing') {
         const pulse = (Math.sin(t * app.rgb.speed * 2 * Math.PI) + 1) * 0.5;
         const c = hexToRgb(app.rgb.color);
@@ -617,17 +778,23 @@
     }
 
     function previewColorForZone(zIdx) {
+      if (app.rgb.mode === 'pattern') {
+        const b = Math.max(0, Math.min(1, app.rgb.brightness / 100));
+        const t = (performance.now() - app.animStart) / 1000;
+        const rgb = hexToRgb(evaluatePatternZone(zIdx, zoneCount(), t, app.rgb.pattern));
+        return rgbToHex(rgb.r * b, rgb.g * b, rgb.b * b);
+      }
       const bounds = zoneBoundsFor(currentFormFactor(), zoneCount());
       const cx = (bounds[zIdx] + bounds[zIdx + 1]) * 0.5;
       return previewColorForKey([0, '', '', cx, 0, 0, 0]);
     }
 
-    // Live animation updater for the on-screen keyboard SVG while breathing/spectrum/wave runs.
+    // Live animation updater for the on-screen keyboard SVG while animated modes run.
     let svgKeyElements = [];
     let svgZoneBandElements = [];
     setInterval(() => {
       if (!svgKeyElements.length && !svgZoneBandElements.length) return;
-      if (!['breathing', 'spectrum', 'wave'].includes(app.rgb.mode)) return;
+      if (!['breathing', 'spectrum', 'wave', 'pattern'].includes(app.rgb.mode)) return;
       if (app.nav === 'engine' && app.kbTab !== 'lighting' && app.nav !== 'prism') return;
       for (const item of svgKeyElements) {
         const col = previewColorForKey(item.key);
@@ -653,6 +820,40 @@
       } catch (e) {
         showToast(e.message, 'err');
       }
+    }
+
+    async function sendPattern(override) {
+      app.rgb.mode = 'pattern';
+      if (override) Object.assign(app.rgb.pattern, override);
+      app.animStart = performance.now();
+      render();
+      const pat = app.rgb.pattern;
+      const zeroOrder = (pat.order || []).map((v) => Math.max(0, Math.round(Number(v)) - 1));
+      try {
+        await api('/api/rgb/pattern', {
+          behavior: pat.behavior,
+          direction: pat.direction,
+          order: zeroOrder,
+          colors: pat.colors,
+          bg_color: pat.bgColor,
+          transition: pat.transition,
+          speed: pat.speed,
+          width: pat.width,
+          brightness: app.rgb.brightness,
+        });
+        showToast(`Muster "${pat.behavior}" aktiv`, 'ok');
+      } catch (e) {
+        showToast(e.message, 'err');
+      }
+    }
+
+    async function applyColorToSelectedZones(hex) {
+      const next = app.rgb.zone_colors.slice();
+      while (next.length < zoneCount()) next.push(app.rgb.color);
+      if (!app.selectedZones.size) app.selectedZones.add(0);
+      for (const z of app.selectedZones) next[z] = hex;
+      await sendZones(next);
+      render();
     }
 
     async function sendEffect(override) {
@@ -996,25 +1197,97 @@
           num.textContent = String(zIdx + 1);
 
           band.append(titleEl, fill, frame, num);
-          band.addEventListener('click', (ev) => toggleZoneSelection(zIdx, ev.shiftKey));
+          band.addEventListener('mousedown', (ev) => {
+            if (ev.button !== 0) return;
+            ev.preventDefault();
+            startZoneDrag(svg, zIdx, ev.shiftKey, ev.clientX);
+          });
           svg.append(band);
-          svgZoneBandElements.push({ zIdx, fill, frame });
+          svgZoneBandElements.push({ zIdx, fill, frame, group: band });
         }
       }
 
       return el('div', { className: 'gg-board-stage' }, [svg]);
     }
 
+    function zoneAtClientX(svgEl, clientX) {
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return null;
+      const zc = zoneCount();
+      const bounds = zoneBoundsFor(currentFormFactor(), zc);
+      const totalW = bounds[zc];
+      const ux = Math.max(0, Math.min(totalW - 0.001, ((clientX - rect.left) / rect.width) * totalW));
+      for (let i = 0; i < zc; i++) {
+        if (ux < bounds[i + 1]) return i;
+      }
+      return zc - 1;
+    }
+
+    function refreshDragZoneHighlights() {
+      for (const b of svgZoneBandElements) {
+        if (b.group) b.group.classList.toggle('selected', app.selectedZones.has(b.zIdx));
+      }
+      const pills = doc.querySelectorAll('.gg-zone-strip .gg-zone-pill');
+      pills.forEach((pill, idx) => pill.classList.toggle('active', app.selectedZones.has(idx)));
+    }
+
+    function startZoneDrag(svgEl, startZ, shiftKey, startX) {
+      const keepPrev = Boolean(shiftKey || app.multiSelect);
+      const base = new Set(app.selectedZones);
+      const addMode = keepPrev ? !base.has(startZ) : true;
+      let curZ = startZ;
+      let moved = false;
+
+      const applyRange = (targetZ) => {
+        const lo = Math.min(startZ, targetZ);
+        const hi = Math.max(startZ, targetZ);
+        const next = keepPrev ? new Set(base) : new Set();
+        for (let z = lo; z <= hi; z++) {
+          if (keepPrev && !addMode) next.delete(z);
+          else next.add(z);
+        }
+        app.selectedZones = next;
+        refreshDragZoneHighlights();
+      };
+
+      const onMove = (ev) => {
+        const hit = zoneAtClientX(svgEl, ev.clientX);
+        if (hit === null) return;
+        if (hit !== startZ || Math.abs(ev.clientX - startX) > 6) moved = true;
+        if (moved && hit !== curZ) {
+          curZ = hit;
+          applyRange(curZ);
+        } else if (moved && app.selectedZones.size === base.size && !keepPrev) {
+          applyRange(curZ);
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        if (!moved) {
+          toggleZoneSelection(startZ, shiftKey);
+        } else if (!keepPrev) {
+          applyColorToSelectedZones(app.rgb.color);
+        } else {
+          render();
+        }
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    }
+
     function toggleZoneSelection(zIdx, multi) {
-      if (!multi) {
+      if (multi || app.multiSelect) {
+        if (app.selectedZones.has(zIdx)) app.selectedZones.delete(zIdx);
+        else app.selectedZones.add(zIdx);
+      } else {
         app.selectedZones = new Set([zIdx]);
         const next = app.rgb.zone_colors.slice();
         while (next.length < zoneCount()) next.push(app.rgb.color);
         next[zIdx] = app.rgb.color;
         sendZones(next);
-      } else {
-        if (app.selectedZones.has(zIdx)) app.selectedZones.delete(zIdx);
-        else app.selectedZones.add(zIdx);
       }
       render();
     }
@@ -1115,8 +1388,69 @@
         ]));
       }
       if (!(app.kb && app.kb.supports_per_key_rgb)) {
+        const zc = zoneCount();
+        const toggleSelBtn = (label, active, onClick) => el('button', {
+          type: 'button',
+          className: `gg-mini-btn${active ? ' active' : ''}`,
+          textContent: label,
+          onclick: onClick,
+        });
+        const selNames = Array.from(app.selectedZones).sort((a, b) => a - b).map((i) => i + 1).join(', ');
+        const zoneToolbar = el('div', { className: 'gg-zone-toolbar' }, [
+          el('div', { className: 'gg-zone-actions' }, [
+            toggleSelBtn(
+              app.multiSelect ? '✓ Mehrfachauswahl aktiv' : 'Sofort-Pinsel (einzeln)',
+              app.multiSelect,
+              () => { app.multiSelect = !app.multiSelect; render(); },
+            ),
+            el('span', {
+              className: 'gg-pill ok',
+              textContent: app.selectedZones.size
+                ? `${app.selectedZones.size} markiert: Z${selNames}`
+                : 'Keine Zone markiert',
+            }),
+          ]),
+          el('div', { className: 'gg-zone-actions' }, [
+            toggleSelBtn('Alle', false, () => {
+              app.selectedZones = new Set(Array.from({ length: zc }, (_, i) => i));
+              render();
+            }),
+            toggleSelBtn('Keine', false, () => {
+              app.selectedZones = new Set();
+              render();
+            }),
+            toggleSelBtn('Umkehren', false, () => {
+              const next = new Set();
+              for (let i = 0; i < zc; i++) if (!app.selectedZones.has(i)) next.add(i);
+              app.selectedZones = next;
+              render();
+            }),
+            toggleSelBtn('1–7 Hauptfeld', false, () => {
+              app.selectedZones = new Set(Array.from({ length: Math.min(7, zc) }, (_, i) => i));
+              render();
+            }),
+            toggleSelBtn('8–10 Rechts', false, () => {
+              app.selectedZones = new Set([7, 8, 9].filter((i) => i < zc));
+              render();
+            }),
+            toggleSelBtn('Ungerade', false, () => {
+              app.selectedZones = new Set(Array.from({ length: zc }, (_, i) => i).filter((i) => i % 2 === 0));
+              render();
+            }),
+            toggleSelBtn('Gerade', false, () => {
+              app.selectedZones = new Set(Array.from({ length: zc }, (_, i) => i).filter((i) => i % 2 === 1));
+              render();
+            }),
+          ]),
+        ]);
         boardCard.append(
-          el('div', { className: 'hint', textContent: 'Klicke eine Taste oder Zone zum direkten Färben (Shift+Klick für Mehrfachauswahl).' }),
+          el('div', {
+            className: 'hint',
+            textContent: app.multiSelect
+              ? 'Mehrfachauswahl: Klicke mehrere Zonen (oben oder unten) und färbe alle markierten gemeinsam.'
+              : 'Sofort-Pinsel: Klick färbt direkt · Shift+Klick markiert mehrere Zonen.',
+          }),
+          zoneToolbar,
           strip,
         );
       } else {
@@ -1162,6 +1496,7 @@
       const effects = [
         { id: 'static', label: 'Statisch' },
         { id: 'custom', label: 'Zonen / Tasten' },
+        { id: 'pattern', label: 'Muster / Anim.' },
         { id: 'breathing', label: 'Atmen' },
         { id: 'spectrum', label: 'Spektrum' },
         { id: 'wave', label: 'Welle' },
@@ -1176,6 +1511,9 @@
           if (ef.id === 'custom') {
             app.rgb.mode = 'custom';
             sendZones(app.rgb.zone_colors);
+            render();
+          } else if (ef.id === 'pattern') {
+            sendPattern();
           } else {
             sendEffect({ mode: ef.id });
           }
@@ -1189,13 +1527,17 @@
         oninput: (ev) => {
           app.rgb.color = ev.target.value.toUpperCase();
           hexInput.value = app.rgb.color;
+          if (app.rgb.mode === 'custom' && app.selectedZones.size) {
+            for (const z of app.selectedZones) app.rgb.zone_colors[z] = app.rgb.color;
+          }
           renderKeyboardSvgOnly();
         },
         onchange: () => {
           if (app.rgb.mode === 'custom') {
-            const next = app.rgb.zone_colors.slice();
-            for (const z of app.selectedZones) next[z] = app.rgb.color;
-            sendZones(next);
+            applyColorToSelectedZones(app.rgb.color);
+          } else if (app.rgb.mode === 'pattern') {
+            app.rgb.pattern.colors[0] = app.rgb.color;
+            sendPattern();
           } else {
             sendEffect({ mode: app.rgb.mode === 'off' ? 'static' : app.rgb.mode });
           }
@@ -1211,7 +1553,14 @@
           if (!norm) return;
           app.rgb.color = `#${norm}`;
           colorInput.value = app.rgb.color;
-          sendEffect({ mode: app.rgb.mode === 'off' ? 'static' : app.rgb.mode });
+          if (app.rgb.mode === 'custom') {
+            applyColorToSelectedZones(app.rgb.color);
+          } else if (app.rgb.mode === 'pattern') {
+            app.rgb.pattern.colors[0] = app.rgb.color;
+            sendPattern();
+          } else {
+            sendEffect({ mode: app.rgb.mode === 'off' ? 'static' : app.rgb.mode });
+          }
         },
       });
 
@@ -1225,34 +1574,46 @@
           colorInput.value = sw;
           hexInput.value = sw;
           if (app.rgb.mode === 'custom') {
-            const next = app.rgb.zone_colors.slice();
-            for (const z of app.selectedZones) next[z] = sw;
-            sendZones(next);
+            applyColorToSelectedZones(sw);
+          } else if (app.rgb.mode === 'pattern') {
+            app.rgb.pattern.colors[0] = sw;
+            sendPattern();
           } else {
             sendEffect({ mode: sw === '#000000' ? 'off' : (app.rgb.mode === 'off' ? 'static' : app.rgb.mode) });
           }
         },
       })));
 
-      const presets = el('div', { className: 'gg-preset-grid' }, PRESETS.map((p) => el('button', {
-        type: 'button',
-        className: 'gg-preset-btn',
-        onclick: () => {
-          const zc = zoneCount();
-          const cols = Array.from({ length: zc }, (_, i) => p.colors[i % p.colors.length]);
-          sendZones(cols);
-        },
-      }, [
-        el('span', { textContent: p.name }),
-        el('span', { className: 'gg-preset-bar' }, p.colors.slice(0, 4).map((c) => el('span', { style: `background:${c}` }))),
-      ])));
+      const presets = el('div', { className: 'gg-preset-grid' }, PRESETS.map((p) => {
+        const barCols = p.mode === 'pattern' ? p.pattern.colors : p.colors;
+        return el('button', {
+          type: 'button',
+          className: 'gg-preset-btn',
+          onclick: () => {
+            if (p.mode === 'pattern') {
+              sendPattern({
+                ...p.pattern,
+                order: p.pattern.order.slice(),
+                colors: p.pattern.colors.slice(),
+              });
+            } else {
+              const zc = zoneCount();
+              const cols = Array.from({ length: zc }, (_, i) => p.colors[i % p.colors.length]);
+              sendZones(cols).then(() => render());
+            }
+          },
+        }, [
+          el('span', { textContent: p.mode === 'pattern' ? `⚡ ${p.name}` : p.name }),
+          el('span', { className: 'gg-preset-bar' }, barCols.slice(0, 4).map((c) => el('span', { style: `background:${c}` }))),
+        ]);
+      }));
 
       const side = el('div', { className: 'gg-side-panel' }, [
         el('h3', { textContent: 'Effekt & Farbe' }),
         effectGrid,
         el('div', { className: 'gg-field' }, [
           el('div', { className: 'gg-field-row' }, [
-            el('label', { textContent: 'Primärfarbe' }),
+            el('label', { textContent: app.selectedZones.size > 1 ? `Farbe für ${app.selectedZones.size} markierte Zonen` : 'Primärfarbe' }),
             el('div', { className: 'hs-line' }, [colorInput, hexInput]),
           ]),
           swatches,
@@ -1342,6 +1703,189 @@
         );
       }
 
+      if (app.rgb.mode === 'pattern') {
+        const pat = app.rgb.pattern;
+        const zc = zoneCount();
+        const behaviors = [
+          { id: 'scanner', label: 'Scanner (K.I.T.T.)' },
+          { id: 'chase', label: 'Lauflicht (Chase)' },
+          { id: 'wave', label: 'Fließende Welle' },
+          { id: 'pulse', label: 'Pulsieren / Atmen' },
+          { id: 'step', label: 'Muster-Schritte' },
+          { id: 'alternate', label: 'Alternierend' },
+          { id: 'sparkle', label: 'Funkeln (Sparkle)' },
+        ];
+        const behSel = el('select', {
+          value: pat.behavior,
+          onchange: (ev) => sendPattern({ behavior: ev.target.value }),
+        }, behaviors.map((b) => el('option', { value: b.id, textContent: b.label, selected: pat.behavior === b.id })));
+
+        const dirOpts = [
+          { id: 'ltr', label: 'Links → Rechts' },
+          { id: 'rtl', label: 'Rechts → Links' },
+          { id: 'bounce', label: 'Ping-Pong (Hin & Her)' },
+          { id: 'center_out', label: 'Mitte → Außen' },
+          { id: 'out_center', label: 'Außen → Mitte' },
+          { id: 'custom', label: 'Eigene Reihenfolge' },
+        ];
+        const dirSel = el('select', {
+          value: pat.direction,
+          onchange: (ev) => sendPattern({ direction: ev.target.value }),
+        }, dirOpts.map((d) => el('option', { value: d.id, textContent: d.label, selected: pat.direction === d.id })));
+
+        const transSel = el('select', {
+          value: pat.transition,
+          onchange: (ev) => sendPattern({ transition: ev.target.value }),
+        }, [
+          el('option', { value: 'smooth', textContent: 'Weich / Fading', selected: pat.transition === 'smooth' }),
+          el('option', { value: 'sharp', textContent: 'Hart / Schrittweise', selected: pat.transition === 'sharp' }),
+        ]);
+
+        const bgCol = el('input', {
+          type: 'color',
+          className: 'color',
+          value: pat.bgColor,
+          onchange: (ev) => sendPattern({ bgColor: ev.target.value.toUpperCase() }),
+        });
+
+        const spdOut = el('span', { className: 'mono', textContent: `${pat.speed.toFixed(1)}x` });
+        const spdInp = el('input', {
+          type: 'range',
+          min: 0.2,
+          max: 4.0,
+          step: 0.1,
+          value: pat.speed,
+          oninput: (ev) => { pat.speed = Number(ev.target.value); spdOut.textContent = `${pat.speed.toFixed(1)}x`; },
+          onchange: () => sendPattern(),
+        });
+
+        const wOut = el('span', { className: 'mono', textContent: `${pat.width} Zonen` });
+        const wInp = el('input', {
+          type: 'range',
+          min: 1,
+          max: 5,
+          step: 1,
+          value: pat.width,
+          oninput: (ev) => { pat.width = Number(ev.target.value); wOut.textContent = `${pat.width} Zonen`; },
+          onchange: () => sendPattern(),
+        });
+
+        const orderInput = el('input', {
+          type: 'text',
+          value: (pat.order || []).join(', '),
+          placeholder: 'z.B. 1, 2, 3, 4, 5, 6, 7, 8, 9, 10',
+          onchange: () => {
+            const parsed = orderInput.value
+              .split(/[\s,;]+/)
+              .map((s) => parseInt(s, 10))
+              .filter((v) => Number.isFinite(v) && v >= 1 && v <= zc);
+            sendPattern({ direction: 'custom', order: parsed.length ? parsed : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
+          },
+        });
+        const orderPresets = el('div', { className: 'gg-order-strip' }, [
+          el('button', {
+            type: 'button',
+            className: 'gg-order-chip',
+            textContent: '1→10',
+            onclick: () => sendPattern({ direction: 'custom', order: Array.from({ length: zc }, (_, i) => i + 1) }),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'gg-order-chip',
+            textContent: '10→1',
+            onclick: () => sendPattern({ direction: 'custom', order: Array.from({ length: zc }, (_, i) => zc - i) }),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'gg-order-chip',
+            textContent: 'Außen→Mitte',
+            onclick: () => sendPattern({ direction: 'custom', order: [1, 10, 2, 9, 3, 8, 4, 7, 5, 6].filter((v) => v <= zc) }),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'gg-order-chip',
+            textContent: 'Mitte→Außen',
+            onclick: () => sendPattern({ direction: 'custom', order: [5, 6, 4, 7, 3, 8, 2, 9, 1, 10].filter((v) => v <= zc) }),
+          }),
+          el('button', {
+            type: 'button',
+            className: 'gg-order-chip',
+            textContent: 'Ungerade→Gerade',
+            onclick: () => sendPattern({ direction: 'custom', order: [1, 3, 5, 7, 9, 2, 4, 6, 8, 10].filter((v) => v <= zc) }),
+          }),
+          ...(app.selectedZones.size ? [el('button', {
+            type: 'button',
+            className: 'gg-order-chip',
+            textContent: 'Nur markierte Zonen',
+            onclick: () => sendPattern({
+              direction: 'custom',
+              order: Array.from(app.selectedZones).sort((a, b) => a - b).map((i) => i + 1),
+            }),
+          })] : []),
+        ]);
+
+        const patStops = el('div', { className: 'gg-stop-row' }, [
+          ...pat.colors.map((c, idx) => el('div', { className: 'gg-stop-chip' }, [
+            el('input', {
+              type: 'color',
+              value: c,
+              oninput: (ev) => { pat.colors[idx] = ev.target.value.toUpperCase(); },
+              onchange: () => sendPattern(),
+            }),
+            ...(pat.colors.length > 1 ? [el('button', {
+              type: 'button',
+              className: 'btn',
+              style: 'padding:2px 6px;font-size:11px;',
+              textContent: '×',
+              onclick: () => { pat.colors.splice(idx, 1); sendPattern(); },
+            })] : []),
+          ])),
+          el('button', {
+            type: 'button',
+            className: 'btn',
+            textContent: '+ Farbe',
+            onclick: () => { pat.colors.push(app.rgb.color); sendPattern(); },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn',
+            textContent: 'Aus Zonen',
+            onclick: () => sendPattern({ colors: app.rgb.zone_colors.slice() }),
+          }),
+        ]);
+
+        side.append(el('div', { className: 'gg-anim-box' }, [
+          el('label', { textContent: 'Muster- & Animations-Creator', style: 'color:#fff;font-weight:700;' }),
+          el('div', { className: 'gg-grid-2' }, [
+            el('div', { className: 'gg-field' }, [el('label', { textContent: 'Verhalten' }), behSel]),
+            el('div', { className: 'gg-field' }, [el('label', { textContent: 'Richtung' }), dirSel]),
+          ]),
+          el('div', { className: 'gg-grid-2' }, [
+            el('div', { className: 'gg-field' }, [el('label', { textContent: 'Übergang' }), transSel]),
+            el('div', { className: 'gg-field' }, [el('label', { textContent: 'Hintergrund' }), bgCol]),
+          ]),
+          el('div', { className: 'gg-field' }, [
+            el('label', { textContent: 'Zonen-Reihenfolge (1–10)' }),
+            orderInput,
+            orderPresets,
+          ]),
+          el('div', { className: 'gg-field' }, [
+            el('label', { textContent: 'Muster-Farben' }),
+            patStops,
+          ]),
+          el('div', { className: 'gg-grid-2' }, [
+            el('div', { className: 'gg-field' }, [
+              el('div', { className: 'gg-field-row' }, [el('label', { textContent: 'Tempo' }), spdOut]),
+              spdInp,
+            ]),
+            el('div', { className: 'gg-field' }, [
+              el('div', { className: 'gg-field-row' }, [el('label', { textContent: 'Schweif / Breite' }), wOut]),
+              wInp,
+            ]),
+          ]),
+        ]));
+      }
+
       const modeNameInput = el('input', {
         type: 'text',
         placeholder: 'Name für eigenen Modus (z.B. Gaming, CS2)',
@@ -1363,6 +1907,11 @@
             zone_colors: app.rgb.zone_colors.slice(),
             speed: app.rgb.speed,
             direction: app.rgb.direction,
+            pattern: {
+              ...app.rgb.pattern,
+              order: (app.rgb.pattern.order || []).slice(),
+              colors: (app.rgb.pattern.colors || []).slice(),
+            },
           };
           const existing = app.customModes.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
           if (existing >= 0) app.customModes[existing] = entry;
@@ -1376,18 +1925,21 @@
         ? el('div', { className: 'gg-custom-list' }, app.customModes.map((m, idx) => {
           const barCols = m.mode === 'custom'
             ? (m.zone_colors || []).slice(0, 5)
-            : m.mode === 'wave'
-              ? (m.colors || []).slice(0, 5)
-              : m.mode === 'gradient'
-                ? [m.color, m.color2]
-                : [m.color];
+            : m.mode === 'pattern' && m.pattern
+              ? (m.pattern.colors || []).slice(0, 5)
+              : m.mode === 'wave'
+                ? (m.colors || []).slice(0, 5)
+                : m.mode === 'gradient'
+                  ? [m.color, m.color2]
+                  : [m.color];
+          const subLbl = m.mode === 'pattern' && m.pattern ? m.pattern.behavior : modeLabel(m.mode);
           return el('div', { className: 'gg-custom-item' }, [
             el('button', {
               type: 'button',
               className: 'gg-preset-btn',
               onclick: () => applyCustomMode(m),
             }, [
-              el('span', { textContent: `${m.name} (${modeLabel(m.mode)})` }),
+              el('span', { textContent: `${m.name} (${subLbl})` }),
               el('span', { className: 'gg-preset-bar' }, barCols.map((c) => el('span', { style: `background:${c}` }))),
             ]),
             el('button', {
@@ -1404,27 +1956,17 @@
             }),
           ]);
         }))
-        : el('div', { className: 'hint', textContent: 'Stelle rechts Farben/Effekt ein und speichere ihn als eigenen Modus.' });
+        : el('div', { className: 'hint', textContent: 'Stelle rechts Farben, Muster oder Animation ein und speichere sie als eigenen Modus.' });
 
       side.append(
         el('div', { className: 'gg-field' }, [
-          el('label', { textContent: 'Alle ausgewählten Zonen färben / Presets' }),
+          el('label', { textContent: 'Markierte Zonen färben & Voreinstellungen (Presets)' }),
           el('div', { className: 'btnrow' }, [
             el('button', {
               type: 'button',
               className: 'btn primary',
-              textContent: 'Ausgewählte Zonen setzen',
-              onclick: () => {
-                const next = app.rgb.zone_colors.slice();
-                for (const z of app.selectedZones) next[z] = app.rgb.color;
-                sendZones(next);
-              },
-            }),
-            el('button', {
-              type: 'button',
-              className: 'btn',
-              textContent: 'Alle Zonen wählen',
-              onclick: () => { app.selectedZones = new Set(Array.from({ length: zoneCount() }, (_, i) => i)); render(); },
+              textContent: `Auf ${app.selectedZones.size || 1} markierte Zone(n) anwenden`,
+              onclick: () => applyColorToSelectedZones(app.rgb.color),
             }),
           ]),
           presets,
@@ -1970,11 +2512,19 @@
           el('h3', { textContent: 'Schnell-Beleuchtung (Prism)' }),
           el('span', { className: 'gg-pill', textContent: `${app.rgb.brightness}%` }),
         ]),
-        el('div', { className: 'gg-preset-grid' }, PRESETS.map((p) => el('button', {
-          type: 'button',
-          className: 'gg-preset-btn',
-          onclick: () => sendZones(Array.from({ length: zoneCount() }, (_, i) => p.colors[i % p.colors.length])),
-        }, [el('span', { textContent: p.name })]))),
+        el('div', { className: 'gg-preset-grid' }, PRESETS.map((p) => {
+          const barCols = p.mode === 'pattern' ? p.pattern.colors : p.colors;
+          return el('button', {
+            type: 'button',
+            className: 'gg-preset-btn',
+            onclick: () => (p.mode === 'pattern'
+              ? sendPattern({ ...p.pattern, order: p.pattern.order.slice(), colors: p.pattern.colors.slice() })
+              : sendZones(Array.from({ length: zoneCount() }, (_, i) => p.colors[i % p.colors.length]))),
+          }, [
+            el('span', { textContent: p.mode === 'pattern' ? `⚡ ${p.name}` : p.name }),
+            el('span', { className: 'gg-preset-bar' }, barCols.slice(0, 4).map((c) => el('span', { style: `background:${c}` }))),
+          ]);
+        })),
       ]);
 
       return el('div', { style: 'display:flex;flex-direction:column;gap:16px;' }, [cards, quickPresets]);
