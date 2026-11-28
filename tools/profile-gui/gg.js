@@ -809,21 +809,30 @@
     // Live animation updater for the on-screen keyboard SVG while animated modes run.
     let svgKeyElements = [];
     let svgZoneBandElements = [];
+    let orderRecording = false;
     setInterval(() => {
       if (!svgKeyElements.length && !svgZoneBandElements.length) return;
       if (!['breathing', 'spectrum', 'wave', 'pattern'].includes(app.rgb.mode)) return;
       if (app.nav === 'engine' && app.kbTab !== 'lighting' && app.nav !== 'prism') return;
-      for (const item of svgKeyElements) {
-        const col = previewColorForKey(item.key);
-        item.glow.setAttribute('fill', col);
-        item.glow.setAttribute('opacity', col === '#000000' ? '0' : '0.36');
-        item.txt.setAttribute('fill', col === '#000000' ? '#7a8494' : col);
+      const isPerKey = Boolean(app.kb && app.kb.supports_per_key_rgb);
+      if (isPerKey) {
+        for (const item of svgKeyElements) {
+          const col = previewColorForKey(item.key);
+          item.glow.setAttribute('fill', col);
+          item.glow.setAttribute('opacity', col === '#000000' ? '0' : '0.44');
+          item.txt.setAttribute('fill', col === '#000000' ? '#7a8494' : col);
+        }
       }
       for (const band of svgZoneBandElements) {
         const col = previewColorForZone(band.zIdx);
+        const activeCol = col !== '#000000';
         band.fill.setAttribute('fill', col);
-        band.fill.setAttribute('opacity', col === '#000000' ? '0' : '0.16');
-        band.frame.setAttribute('stroke', col === '#000000' ? '#2c3442' : col);
+        band.fill.setAttribute('opacity', activeCol ? '0.82' : '0');
+        if (band.halo) {
+          band.halo.setAttribute('fill', col);
+          band.halo.setAttribute('opacity', activeCol ? '0.32' : '0');
+        }
+        band.frame.setAttribute('stroke', activeCol ? col : '#2c3442');
       }
     }, 65);
 
@@ -1049,6 +1058,16 @@
       const mode = app.nav === 'prism' ? 'lighting' : app.kbTab;
       const isPerKey = Boolean(app.kb && app.kb.supports_per_key_rgb);
 
+      // Dark chassis backplate so under-key zone glows stand out between dark keycaps.
+      svg.append(svgEl('rect', {
+        x: 0,
+        y: 0,
+        width: vw,
+        height: vh,
+        rx: 8,
+        fill: '#07090d',
+      }));
+
       // Top-right media roller + button housing above the Numpad (Apex 3 / full-size chassis).
       if (formFactor === 'full') {
         const mx = 19.0 * UNIT + GAP / 2;
@@ -1084,6 +1103,96 @@
         }));
       }
 
+      // Layer 1 (UNDER the keys): 10 vertical RGB diffuser glow strips for Apex 3 / zone keyboards.
+      const hitOverlayGroup = svgEl('g', {});
+      if (mode === 'lighting' && !isPerKey) {
+        const zc = zoneCount();
+        const bounds = zoneBoundsFor(formFactor, zc);
+        for (let zIdx = 0; zIdx < zc; zIdx++) {
+          const bx = bounds[zIdx] * UNIT + 1;
+          const bw = (bounds[zIdx + 1] - bounds[zIdx]) * UNIT - 2;
+          const by = 1;
+          const bh = vh - 2;
+          const zCol = previewColorForZone(zIdx);
+          const on = zCol !== '#000000';
+          const isSelected = app.selectedZones.has(zIdx);
+
+          const halo = svgEl('rect', {
+            x: bx - 2,
+            y: 0,
+            width: bw + 4,
+            height: vh,
+            rx: 6,
+            fill: zCol,
+            opacity: on ? '0.32' : '0',
+            style: 'pointer-events:none;',
+          });
+          const fill = svgEl('rect', {
+            x: bx + 1,
+            y: by + 1,
+            width: Math.max(2, bw - 2),
+            height: Math.max(2, bh - 2),
+            rx: 5,
+            fill: zCol,
+            opacity: on ? '0.82' : '0',
+            style: 'pointer-events:none;',
+          });
+          svg.append(halo, fill);
+
+          const band = svgEl('g', {
+            class: `gg-zone-band${isSelected ? ' selected' : ''}`,
+          });
+          const titleEl = svgEl('title', {});
+          titleEl.textContent = `Zone ${zIdx + 1} (klicken oder ziehen zum Auswählen)`;
+
+          const hit = svgEl('rect', {
+            class: 'gg-zone-band-fill',
+            x: bx,
+            y: by,
+            width: bw,
+            height: bh,
+            rx: 5,
+            fill: 'transparent',
+            opacity: '1',
+          });
+          const frame = svgEl('rect', {
+            class: 'gg-zone-band-frame',
+            x: bx,
+            y: by,
+            width: bw,
+            height: bh,
+            rx: 5,
+            stroke: on ? zCol : '#2c3442',
+            'stroke-opacity': isSelected ? '0.95' : '0.45',
+          });
+          const num = svgEl('text', {
+            class: 'gg-zone-band-num',
+            x: bx + bw - 6,
+            y: bh - 6,
+            'text-anchor': 'end',
+            fill: on ? '#e8edf5' : '#7a8494',
+          });
+          num.textContent = String(zIdx + 1);
+
+          band.append(titleEl, hit, frame, num);
+          band.addEventListener('mousedown', (ev) => {
+            if (ev.button !== 0) return;
+            ev.preventDefault();
+            if (orderRecording && app.rgb.mode === 'pattern') {
+              if ((app.rgb.pattern.order || []).length < 20) {
+                const nextOrd = (app.rgb.pattern.order || []).concat([zIdx + 1]);
+                sendPattern({ direction: 'custom', order: nextOrd });
+              }
+              return;
+            }
+            startZoneDrag(svg, zIdx, ev.shiftKey, ev.clientX);
+          });
+          hitOverlayGroup.append(band);
+          svgZoneBandElements.push({ zIdx, fill, halo, frame, group: band });
+        }
+      }
+
+      // Layer 2 (ON TOP of diffuser zones): physical dark keycaps.
       for (const k of keys) {
         const [hid, lblDe, lblUs, kx, ky, kw, kh] = k;
         const x = kx * UNIT + GAP / 2;
@@ -1103,15 +1212,24 @@
         }
         if (isSelected && (isPerKey || mode !== 'lighting')) g.classList.add('selected');
 
-        const base = svgEl('rect', { class: 'gg-cap-base', x, y, width: w, height: h, rx: 5 });
+        const base = svgEl('rect', {
+          class: 'gg-cap-base',
+          x,
+          y,
+          width: w,
+          height: h,
+          rx: 5,
+          fill: mode === 'lighting' && !isPerKey ? '#14171e' : '#171b22',
+          stroke: mode === 'lighting' && !isPerKey ? '#2c3340' : '#343d4b',
+        });
         let glowFill = '#000000';
         let glowOpacity = '0';
-        let legendFill = '#f3f5f8';
+        let legendFill = '#e3e8f0';
         let subText = '';
 
-        if (mode === 'lighting') {
+        if (mode === 'lighting' && isPerKey) {
           glowFill = previewColorForKey(k);
-          glowOpacity = glowFill === '#000000' ? '0' : '0.36';
+          glowOpacity = glowFill === '#000000' ? '0' : '0.44';
           if (glowFill !== '#000000') legendFill = glowFill;
         } else if (mode === 'actuation') {
           const isAnalog = !app.kb || !app.kb.analog_keys.length || app.kb.analog_keys.includes(hid);
@@ -1177,62 +1295,7 @@
         svgKeyElements.push({ key: k, glow, txt, group: g });
       }
 
-      // 10 vertical column zone overlays (matching SteelSeries GG's Apex 3 zone layout).
-      if (mode === 'lighting' && !isPerKey) {
-        const zc = zoneCount();
-        const bounds = zoneBoundsFor(formFactor, zc);
-        for (let zIdx = 0; zIdx < zc; zIdx++) {
-          const bx = bounds[zIdx] * UNIT + 1;
-          const bw = (bounds[zIdx + 1] - bounds[zIdx]) * UNIT - 2;
-          const by = 1;
-          const bh = vh - 2;
-          const zCol = previewColorForZone(zIdx);
-          const isSelected = app.selectedZones.has(zIdx);
-
-          const band = svgEl('g', {
-            class: `gg-zone-band${isSelected ? ' selected' : ''}`,
-          });
-          const titleEl = svgEl('title', {});
-          titleEl.textContent = `Zone ${zIdx + 1} (klicken zum Auswählen · Shift+Klick für Mehrfachauswahl)`;
-
-          const fill = svgEl('rect', {
-            class: 'gg-zone-band-fill',
-            x: bx,
-            y: by,
-            width: bw,
-            height: bh,
-            rx: 5,
-            fill: zCol,
-            opacity: zCol === '#000000' ? '0' : '0.16',
-          });
-          const frame = svgEl('rect', {
-            class: 'gg-zone-band-frame',
-            x: bx,
-            y: by,
-            width: bw,
-            height: bh,
-            rx: 5,
-            stroke: zCol === '#000000' ? '#2c3442' : zCol,
-          });
-          const num = svgEl('text', {
-            class: 'gg-zone-band-num',
-            x: bx + bw - 6,
-            y: bh - 6,
-            'text-anchor': 'end',
-            fill: zCol === '#000000' ? '#7a8494' : zCol,
-          });
-          num.textContent = String(zIdx + 1);
-
-          band.append(titleEl, fill, frame, num);
-          band.addEventListener('mousedown', (ev) => {
-            if (ev.button !== 0) return;
-            ev.preventDefault();
-            startZoneDrag(svg, zIdx, ev.shiftKey, ev.clientX);
-          });
-          svg.append(band);
-          svgZoneBandElements.push({ zIdx, fill, frame, group: band });
-        }
-      }
+      if (mode === 'lighting' && !isPerKey) svg.append(hitOverlayGroup);
 
       return el('div', { className: 'gg-board-stage' }, [svg]);
     }
@@ -1886,57 +1949,121 @@
           onchange: () => sendPattern(null, true),
         });
 
-        const orderInput = el('input', {
-          type: 'text',
-          value: (pat.order || []).join(', '),
-          placeholder: 'z.B. 1, 2, 3, 4, 5, 6, 7, 8, 9, 10',
-          onchange: () => {
-            const parsed = orderInput.value
-              .split(/[\s,;]+/)
-              .map((s) => parseInt(s, 10))
-              .filter((v) => Number.isFinite(v) && v >= 1 && v <= zc);
-            sendPattern({ direction: 'custom', order: parsed.length ? parsed : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
-          },
-        });
+        const curOrder = Array.isArray(pat.order) && pat.order.length ? pat.order : Array.from({ length: zc }, (_, i) => i + 1);
+        const orderSeqRow = el('div', { className: 'gg-order-strip' }, curOrder.length
+          ? curOrder.map((zNum, idx) => el('button', {
+            type: 'button',
+            className: 'gg-order-chip',
+            title: `Schritt ${idx + 1}: Zone ${zNum} entfernen`,
+            textContent: `${idx + 1}. Z${zNum} ×`,
+            onclick: () => {
+              const next = curOrder.slice();
+              next.splice(idx, 1);
+              sendPattern({ direction: 'custom', order: next });
+            },
+          }))
+          : [el('span', { className: 'hint', textContent: 'Klicke Zonen unten oder auf der Tastatur an…' })]);
+
+        const orderPadRow = el('div', { className: 'gg-order-strip' }, Array.from({ length: zc }, (_, i) => {
+          const zNum = i + 1;
+          const stepPos = (pat.order || []).indexOf(zNum);
+          const inOrd = stepPos >= 0;
+          return el('button', {
+            type: 'button',
+            className: `gg-mini-btn${inOrd ? ' active' : ''}`,
+            textContent: inOrd ? `Z${zNum} (#${stepPos + 1})` : `Z${zNum}`,
+            onclick: () => {
+              if (orderRecording) {
+                const next = (pat.order || []).slice();
+                if (next.length < 20) next.push(zNum);
+                sendPattern({ direction: 'custom', order: next });
+              } else if (inOrd && curOrder.length > 1) {
+                const next = curOrder.filter((v) => v !== zNum);
+                sendPattern({ direction: 'custom', order: next });
+              } else {
+                const next = (pat.order || []).concat([zNum]);
+                sendPattern({ direction: 'custom', order: next });
+              }
+            },
+          });
+        }));
+
+        const orderControls = el('div', { className: 'gg-order-strip' }, [
+          el('button', {
+            type: 'button',
+            className: `gg-mini-btn${orderRecording ? ' active' : ''}`,
+            textContent: orderRecording ? '✓ Aufnahme beenden' : '🎯 Neu anklicken',
+            onclick: () => {
+              orderRecording = !orderRecording;
+              if (orderRecording) sendPattern({ direction: 'custom', order: [] });
+              else render();
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'gg-mini-btn',
+            textContent: '↩ Zurück',
+            onclick: () => {
+              const next = (pat.order || []).slice(0, -1);
+              sendPattern({ direction: 'custom', order: next.length ? next : [1] });
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'gg-mini-btn',
+            textContent: '⇄ Umdrehen',
+            onclick: () => sendPattern({ direction: 'custom', order: curOrder.slice().reverse() }),
+          }),
+        ]);
+
         const orderPresets = el('div', { className: 'gg-order-strip' }, [
           el('button', {
             type: 'button',
             className: 'gg-order-chip',
             textContent: '1→10',
-            onclick: () => sendPattern({ direction: 'custom', order: Array.from({ length: zc }, (_, i) => i + 1) }),
-          }),
-          el('button', {
-            type: 'button',
-            className: 'gg-order-chip',
-            textContent: '10→1',
-            onclick: () => sendPattern({ direction: 'custom', order: Array.from({ length: zc }, (_, i) => zc - i) }),
+            onclick: () => {
+              orderRecording = false;
+              sendPattern({ direction: 'custom', order: Array.from({ length: zc }, (_, i) => i + 1) });
+            },
           }),
           el('button', {
             type: 'button',
             className: 'gg-order-chip',
             textContent: 'Außen→Mitte',
-            onclick: () => sendPattern({ direction: 'custom', order: [1, 10, 2, 9, 3, 8, 4, 7, 5, 6].filter((v) => v <= zc) }),
+            onclick: () => {
+              orderRecording = false;
+              sendPattern({ direction: 'custom', order: [1, 10, 2, 9, 3, 8, 4, 7, 5, 6].filter((v) => v <= zc) });
+            },
           }),
           el('button', {
             type: 'button',
             className: 'gg-order-chip',
             textContent: 'Mitte→Außen',
-            onclick: () => sendPattern({ direction: 'custom', order: [5, 6, 4, 7, 3, 8, 2, 9, 1, 10].filter((v) => v <= zc) }),
+            onclick: () => {
+              orderRecording = false;
+              sendPattern({ direction: 'custom', order: [5, 6, 4, 7, 3, 8, 2, 9, 1, 10].filter((v) => v <= zc) });
+            },
           }),
           el('button', {
             type: 'button',
             className: 'gg-order-chip',
             textContent: 'Ungerade→Gerade',
-            onclick: () => sendPattern({ direction: 'custom', order: [1, 3, 5, 7, 9, 2, 4, 6, 8, 10].filter((v) => v <= zc) }),
+            onclick: () => {
+              orderRecording = false;
+              sendPattern({ direction: 'custom', order: [1, 3, 5, 7, 9, 2, 4, 6, 8, 10].filter((v) => v <= zc) });
+            },
           }),
           ...(app.selectedZones.size ? [el('button', {
             type: 'button',
             className: 'gg-order-chip',
             textContent: 'Nur markierte Zonen',
-            onclick: () => sendPattern({
-              direction: 'custom',
-              order: Array.from(app.selectedZones).sort((a, b) => a - b).map((i) => i + 1),
-            }),
+            onclick: () => {
+              orderRecording = false;
+              sendPattern({
+                direction: 'custom',
+                order: Array.from(app.selectedZones).sort((a, b) => a - b).map((i) => i + 1),
+              });
+            },
           })] : []),
         ]);
 
@@ -1988,8 +2115,12 @@
             el('div', { className: 'gg-field' }, [el('label', { textContent: 'Hintergrund' }), bgWrap]),
           ]),
           el('div', { className: 'gg-field' }, [
-            el('label', { textContent: 'Zonen-Reihenfolge (1–10)' }),
-            orderInput,
+            el('div', { className: 'gg-field-row' }, [
+              el('label', { textContent: 'Zonen-Reihenfolge (einfach anklicken)' }),
+              orderControls,
+            ]),
+            orderSeqRow,
+            orderPadRow,
             orderPresets,
           ]),
           el('div', { className: 'gg-field' }, [
