@@ -83,7 +83,7 @@ const CLI_COMMANDS: &[&str] = &[
 ];
 const CLI_TIMEOUT: Duration = Duration::from_secs(60);
 const CLI_OUTPUT_MAX: u64 = 256 * 1024;
-const ZONE_ANIM_INTERVAL: Duration = Duration::from_millis(50);
+const ZONE_ANIM_INTERVAL: Duration = Duration::from_millis(33);
 
 const TOKEN_HEADER: &str = "x-ssgg-token";
 const JS: &str = "text/javascript; charset=utf-8";
@@ -1258,6 +1258,7 @@ async fn color(State(state): State<Arc<GuiState>>, headers: HeaderMap, Json(body
         Some(c) => {
             stop_animation(&state);
             let hex = format_hex(c);
+            let kb_opt = active_keyboard(&state);
             let (brightness, info_opt) = {
                 let mut snap = state.rgb_state.lock();
                 snap.mode = "static".to_string();
@@ -1265,8 +1266,11 @@ async fn color(State(state): State<Arc<GuiState>>, headers: HeaderMap, Json(body
                 if !snap.zone_colors.is_empty() {
                     snap.zone_colors.fill(hex);
                 }
-                (snap.brightness, active_keyboard(&state).map(|k| k.info.clone()))
+                (snap.brightness, kb_opt.as_ref().map(|k| k.info.clone()))
             };
+            if let Some(ref kb) = kb_opt {
+                let _ = run_lighting_on(kb.clone(), LightingOp::Brightness(brightness.min(100))).await;
+            }
             let res = run_lighting(state.clone(), LightingOp::Color(c)).await;
             if res.status().is_success()
                 && let Some(info) = info_opt
@@ -1349,6 +1353,12 @@ async fn rgb_zones(State(state): State<Arc<GuiState>>, headers: HeaderMap, Json(
         let _ = run_lighting_on(kb.clone(), LightingOp::Brightness(clamped)).await;
     }
 
+    let zc = kb.device.lock().zone_count().max(zone_count_for_product_id(kb.info.product_id)).max(1);
+    if let Some(last) = parsed.last().copied() {
+        while parsed.len() < zc {
+            parsed.push(last);
+        }
+    }
     let zone_hexes: Vec<String> = parsed.iter().copied().map(format_hex).collect();
     let brightness = {
         let mut snap = state.rgb_state.lock();
@@ -1537,7 +1547,8 @@ fn spawn_effect_loop(state: &Arc<GuiState>, kb: Arc<KeyboardHandle>, effect: Eff
     let handle = tokio::spawn(async move {
         let mut controller = RgbController::new(zone_count);
         controller.set_effect(effect);
-        controller.set_brightness(brightness_f32);
+        // Hardware-brightness keyboards (Apex 3 / Apex 3 TKL) scale via `00 0A 00`; avoid double dimming in software.
+        controller.set_brightness(if direct_keys.is_some() { brightness_f32 } else { 1.0 });
 
         if direct_keys.is_none() {
             let kb_b = kb.clone();
@@ -1556,6 +1567,8 @@ fn spawn_effect_loop(state: &Arc<GuiState>, kb: Arc<KeyboardHandle>, effect: Eff
         };
         let mut ticks = tokio::time::interval(interval_dur);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_zone_colors: Option<Vec<Color>> = None;
+        let mut err_streak = 0u8;
 
         loop {
             ticks.tick().await;
@@ -1567,34 +1580,50 @@ fn spawn_effect_loop(state: &Arc<GuiState>, kb: Arc<KeyboardHandle>, effect: Eff
                 .map_or(brightness, |s| s.rgb_state.lock().brightness)
                 .min(100);
             let b_f32 = f32::from(current_brightness) / 100.0;
-            controller.set_brightness(b_f32);
+            if direct_keys.is_some() {
+                controller.set_brightness(b_f32);
+            }
 
             let kb_tick = kb.clone();
             let result = if let Some(keys) = direct_keys {
                 let frame = controller.compute_key_colors(keys);
-                tokio::task::spawn_blocking(move || {
+                let ok = tokio::task::spawn_blocking(move || {
                     let runtime = tokio::runtime::Handle::current();
                     let mut dev = kb_tick.device.lock();
                     runtime.block_on(dev.stream_direct_frame(&frame, Some(b_f32)))
                 })
-                .await
+                .await;
+                matches!(ok, Ok(Ok(())))
             } else {
-                // For hardware-brightness keyboards like Apex 3, compute unscaled colors when hardware
-                // brightness handles scaling, or scale cleanly if brightness == 0.
                 let zone_colors = controller.compute_colors().to_vec();
                 if let Some(s) = state_weak.upgrade() {
                     s.rgb_state.lock().zone_colors = zone_colors.iter().copied().map(format_hex).collect();
                 }
-                tokio::task::spawn_blocking(move || {
+                if last_zone_colors.as_ref() == Some(&zone_colors) {
+                    continue;
+                }
+                let sent_colors = zone_colors.clone();
+                let ok = tokio::task::spawn_blocking(move || {
                     let runtime = tokio::runtime::Handle::current();
                     let mut dev = kb_tick.device.lock();
-                    runtime.block_on(dev.set_zone_colors(&zone_colors))
+                    runtime.block_on(dev.set_zone_colors(&sent_colors))
                 })
-                .await
+                .await;
+                if matches!(ok, Ok(Ok(()))) {
+                    last_zone_colors = Some(zone_colors);
+                    true
+                } else {
+                    false
+                }
             };
 
-            if !matches!(result, Ok(Ok(()))) {
-                break;
+            if result {
+                err_streak = 0;
+            } else {
+                err_streak = err_streak.saturating_add(1);
+                if err_streak >= 3 {
+                    break;
+                }
             }
         }
     });
@@ -1648,11 +1677,11 @@ async fn apply_effect_internal(
         Effect::Gradient { start, end } => {
             stop_animation(state);
             let zc = kb.device.lock().zone_count().max(zone_count_for_product_id(kb.info.product_id)).max(1);
+            let has_direct = kb.device.lock().direct_frame_keys();
             let mut controller = RgbController::new(zc);
             controller.set_effect(effect.clone());
-            controller.set_brightness(f32::from(clamped) / 100.0);
+            controller.set_brightness(if has_direct.is_some() { f32::from(clamped) / 100.0 } else { 1.0 });
 
-            let has_direct = kb.device.lock().direct_frame_keys();
             if let Some(keys) = has_direct {
                 let frame = controller.compute_key_colors(keys);
                 let kb_c = kb.clone();
@@ -1833,15 +1862,15 @@ fn evaluate_pattern_colors(
                 if direction != "bounce" && slot_len > 1 {
                     dist = dist.min(slot_len as f32 - dist);
                 }
-                let intensity = if smooth {
-                    (1.0 - dist / w).clamp(0.0, 1.0)
+                let raw_i = if smooth {
+                    (1.0 - dist / w).clamp(0.0, 1.0).powf(1.8)
                 } else if dist <= (w - 0.5) * 0.5 {
                     1.0
                 } else {
                     0.0
                 };
                 let cycle = ((elapsed_secs * spd * 0.55) as usize) % pal.len();
-                lerp_rgb(bg, pal[cycle], intensity)
+                lerp_rgb(bg, pal[cycle], raw_i)
             }
             "chase" => {
                 let step = (elapsed_secs * spd * 3.5).rem_euclid(slot_len as f32);
@@ -1857,7 +1886,7 @@ fn evaluate_pattern_colors(
                 }
                 let idx = (k + (elapsed_secs * spd) as usize) % pal.len();
                 if smooth {
-                    let amt = (1.0 - dist / w).clamp(0.0, 1.0);
+                    let amt = (1.0 - dist / w).clamp(0.0, 1.0).powf(1.8);
                     lerp_rgb(bg, pal[idx], amt)
                 } else if dist < w * 0.5 {
                     pal[idx]
@@ -1867,7 +1896,7 @@ fn evaluate_pattern_colors(
             }
             "pulse" => {
                 let raw = (elapsed_secs * spd * 2.4 + pos * w * 0.4).sin() * 0.5 + 0.5;
-                let amt = if smooth { raw } else if raw >= 0.5 { 1.0 } else { 0.0 };
+                let amt = if smooth { raw.powf(1.8) } else if raw >= 0.5 { 1.0 } else { 0.0 };
                 let cycle = ((elapsed_secs * spd * 0.38) as usize) % pal.len();
                 lerp_rgb(bg, pal[cycle], amt)
             }
@@ -1902,7 +1931,7 @@ fn evaluate_pattern_colors(
                 let hash = ((k.wrapping_mul(37) + bucket.wrapping_mul(17)) % 100) as f32;
                 let threshold = (w * 16.0).min(85.0);
                 if hash < threshold {
-                    let env = if smooth { (frac * std::f32::consts::PI).sin() } else { 1.0 };
+                    let env = if smooth { (frac * std::f32::consts::PI).sin().powf(1.6) } else { 1.0 };
                     lerp_rgb(bg, pal[(k + bucket) % pal.len()], env)
                 } else {
                     bg
@@ -1967,6 +1996,8 @@ fn spawn_pattern_loop(
         };
         let mut ticks = tokio::time::interval(interval_dur);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_zone_colors: Option<Vec<Color>> = None;
+        let mut err_streak = 0u8;
 
         loop {
             ticks.tick().await;
@@ -1995,28 +2026,44 @@ fn spawn_pattern_loop(
                 .upgrade()
                 .map_or(brightness, |s| s.rgb_state.lock().brightness)
                 .min(100);
-            let res = if let Some(keys) = direct_keys {
+            let ok = if let Some(keys) = direct_keys {
                 let frame: Vec<(u8, Color)> = keys
                     .iter()
                     .map(|&hid| (hid, zone_colors[zone_index_for_hid(hid, zone_count)]))
                     .collect();
                 let b_f32 = f32::from(current_b) / 100.0;
-                tokio::task::spawn_blocking(move || {
+                let res = tokio::task::spawn_blocking(move || {
                     let runtime = tokio::runtime::Handle::current();
                     let mut dev = kb_tick.device.lock();
                     runtime.block_on(dev.stream_direct_frame(&frame, Some(b_f32)))
                 })
-                .await
+                .await;
+                matches!(res, Ok(Ok(())))
             } else {
-                tokio::task::spawn_blocking(move || {
+                if last_zone_colors.as_ref() == Some(&zone_colors) {
+                    continue;
+                }
+                let sent_colors = zone_colors.clone();
+                let res = tokio::task::spawn_blocking(move || {
                     let runtime = tokio::runtime::Handle::current();
                     let mut dev = kb_tick.device.lock();
-                    runtime.block_on(dev.set_zone_colors(&zone_colors))
+                    runtime.block_on(dev.set_zone_colors(&sent_colors))
                 })
-                .await
+                .await;
+                if matches!(res, Ok(Ok(()))) {
+                    last_zone_colors = Some(zone_colors);
+                    true
+                } else {
+                    false
+                }
             };
-            if !matches!(res, Ok(Ok(()))) {
-                break;
+            if ok {
+                err_streak = 0;
+            } else {
+                err_streak = err_streak.saturating_add(1);
+                if err_streak >= 3 {
+                    break;
+                }
             }
         }
     });
