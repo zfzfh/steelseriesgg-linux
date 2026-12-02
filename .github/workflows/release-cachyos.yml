@@ -1,0 +1,128 @@
+name: Build & Publish CachyOS Release
+
+on:
+  push:
+    branches:
+      - feat/steelseries-gg-linux-ui
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-cachyos:
+    name: Build Arch / CachyOS Package (x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: archlinux:base-devel
+
+    steps:
+      - name: Install Arch build & desktop dependencies
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --needed --noconfirm git rustup systemd hidapi gtk3 webkit2gtk-4.1
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up unprivileged builder for makepkg
+        run: |
+          useradd -m builder
+          su - builder -c "rustup toolchain install 1.100.0 && rustup default 1.100.0"
+          echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+          chown -R builder:builder .
+
+      - name: Build .pkg.tar.zst and portable bundle
+        run: |
+          PKGVER=$(sed -n 's/^pkgver=\([^ ]*\).*/\1/p' PKGBUILD | head -n1)
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git archive \
+            --format=tar \
+            --prefix="steelseriesgg-linux-${PKGVER}/" \
+            --output="ssgg-${PKGVER}.tar" \
+            HEAD
+          gzip -n "ssgg-${PKGVER}.tar"
+          su - builder -c "cd \"$GITHUB_WORKSPACE\" && SSGG_TARGET_CPU=x86-64 SRCDEST=\"$GITHUB_WORKSPACE\" makepkg -sCf --noconfirm"
+
+          PKG_OUT=$(ls -1 -- *.pkg.tar.zst | head -n1)
+          cp -f "$PKG_OUT" ssgg-cachyos-x86_64.pkg.tar.zst
+
+          mkdir -p bundle/assets
+          cp -f src/target/release/ssgg src/target/release/ssgg-gui bundle/
+          cp -f assets/70-steelseries.rules assets/70-steelseries-uinput.rules assets/ssgg-uinput.conf assets/ssgg-gui.desktop assets/ssgg.service bundle/assets/
+          tar -C bundle -czf ssgg-cachyos-bundle.tar.gz .
+
+          sha256sum ssgg-cachyos-x86_64.pkg.tar.zst ssgg-cachyos-bundle.tar.gz > sha256sums.txt
+          cat sha256sums.txt
+
+      - name: Upload built package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: cachyos-release-assets
+          path: |
+            ssgg-cachyos-x86_64.pkg.tar.zst
+            ssgg-cachyos-bundle.tar.gz
+            sha256sums.txt
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release (cachyos-latest)
+    needs: build-cachyos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built package artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: cachyos-release-assets
+          path: release-assets
+
+      - name: Create or update rolling cachyos-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## SteelSeries GG für Linux (CachyOS / Arch)
+
+          ### Option 1 — Ein-Befehl-Installation (empfohlen, in `fish` oder `bash`)
+          ```bash
+          curl -fsSL https://raw.githubusercontent.com/zfzfh/steelseriesgg-linux/feat/steelseries-gg-linux-ui/scripts/setup.sh | bash
+          ```
+
+          ### Option 2 — App-Paket herunterladen & per Doppelklick installieren
+          1. Unten **`ssgg-cachyos-x86_64.pkg.tar.zst`** herunterladen.
+          2. Im Dateimanager anklicken (öffnet den CachyOS Paket-Installer / Octopi / Discover) **oder** im Terminal:
+             ```bash
+             sudo pacman -U --needed ~/Downloads/ssgg-cachyos-x86_64.pkg.tar.zst
+             ```
+          3. Danach **SteelSeries GG (ssgg)** aus dem Startmenü oder per `ssgg-gui` starten.
+          EOF
+
+          if gh release view cachyos-latest --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload cachyos-latest \
+              release-assets/ssgg-cachyos-x86_64.pkg.tar.zst \
+              release-assets/ssgg-cachyos-bundle.tar.gz \
+              release-assets/sha256sums.txt \
+              --repo "$REPO" --clobber
+            gh release edit cachyos-latest \
+              --repo "$REPO" \
+              --title "SteelSeries GG Linux (CachyOS App)" \
+              --notes-file release-notes.md \
+              --latest
+          else
+            gh release create cachyos-latest \
+              release-assets/ssgg-cachyos-x86_64.pkg.tar.zst \
+              release-assets/ssgg-cachyos-bundle.tar.gz \
+              release-assets/sha256sums.txt \
+              --repo "$REPO" \
+              --target "${{ github.sha }}" \
+              --title "SteelSeries GG Linux (CachyOS App)" \
+              --notes-file release-notes.md \
+              --latest
+          fi

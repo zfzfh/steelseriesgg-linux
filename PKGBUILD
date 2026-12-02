@@ -7,7 +7,7 @@ pkgver=0.1.24 # x-release-please-version
 pkgrel=1
 pkgdesc="A complete open-source SteelSeries GG replacement for Linux - RGB lighting, audio mixer, and GameSense support"
 arch=('x86_64')
-url="https://github.com/Ven0m0/steelseriesgg-rs"
+url="https://github.com/zfzfh/steelseriesgg-linux"
 license=('MIT')
 depends=('hidapi' 'glibc' 'systemd' 'gtk3' 'webkit2gtk-4.1')
 makedepends=('rust')
@@ -18,7 +18,7 @@ source=(
 # Update this when creating a release
 sha256sums=('SKIP')
 
-_archive_dir="steelseriesgg-rs-$pkgver"
+_archive_dir="steelseriesgg-linux-$pkgver"
 _rust_target="$CARCH-unknown-linux-gnu"
 
 # NOTE: $srcdir is only populated when makepkg invokes the build functions, not
@@ -57,14 +57,14 @@ build() {
   if [[ -n "${SSGG_TARGET_CPU:-}" ]]; then
     export RUSTFLAGS="-Ctarget-cpu=$SSGG_TARGET_CPU"
   fi
-  cargo build -r --frozen --features desktop --bin ssgg --bin ssgg-gui
+  cargo build -r --frozen --features "desktop,remap" --bin ssgg --bin ssgg-gui
 }
 
 check() {
   cd "$(_resolve_archive_dir)" || return 1
   export CARGO_HOME="$srcdir/cargo-home"
   export CARGO_TARGET_DIR="$srcdir/target"
-  cargo test --frozen
+  cargo test --frozen --features "desktop,remap"
 }
 
 package() {
@@ -74,6 +74,12 @@ package() {
   install -Dm644 assets/ssgg-gui.desktop "$pkgdir/usr/share/applications/ssgg-gui.desktop"
   install -Dm644 assets/ssgg.service "$pkgdir/usr/lib/systemd/user/ssgg.service"
   install -Dm644 assets/70-steelseries.rules "$pkgdir/usr/lib/udev/rules.d/70-steelseries.rules"
+  if [[ -f assets/70-steelseries-uinput.rules ]]; then
+    install -Dm644 assets/70-steelseries-uinput.rules "$pkgdir/usr/lib/udev/rules.d/70-steelseries-uinput.rules"
+  fi
+  if [[ -f assets/ssgg-uinput.conf ]]; then
+    install -Dm644 assets/ssgg-uinput.conf "$pkgdir/usr/lib/modules-load.d/ssgg-uinput.conf"
+  fi
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

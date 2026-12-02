@@ -6,30 +6,42 @@
 
 Open-source [SteelSeries GG](https://steelseries.com/gg/engine) replacement for Linux. Control SteelSeries keyboards and headsets: RGB lighting, GameSense-compatible server, profiles, and (optional) audio/Sonar integration.
 
-## Quickstart
+## Quickstart (CachyOS / Arch Linux)
+
+### Option 1: 1-Befehl Auto-Installer (wie App-Store-Download, funktioniert in `fish` & `bash`)
+
+Lädt das fertig gebaute CachyOS-Paket (oder baut es automatisch als Fallback), richtet USB/udev-Rechte + Daemon ein und startet danach sofort `ssgg-gui`:
 
 ```bash
-git clone https://github.com/Ven0m0/steelseriesgg-rs.git
-cd steelseriesgg-rs
-cargo build -r
-./target/release/ssgg devices
+curl -fsSL https://raw.githubusercontent.com/zfzfh/steelseriesgg-linux/feat/steelseries-gg-linux-ui/scripts/setup.sh | bash
 ```
 
-### Desktop GUI (`ssgg-gui`) & CachyOS / Arch Linux
+### Option 2: Fertiges Paket direkt bei GitHub herunterladen
+
+Auf der [GitHub Releases-Seite (`cachyos-latest`)](https://github.com/zfzfh/steelseriesgg-linux/releases/tag/cachyos-latest) **`ssgg-cachyos-x86_64.pkg.tar.zst`** herunterladen und per Doppelklick im Paketmanager (Octopi / CachyOS Package Installer) oder im Terminal installieren:
+
+```bash
+sudo pacman -U --needed ~/Downloads/ssgg-cachyos-x86_64.pkg.tar.zst
+```
+
+### Manuell aus dem Quellcode bauen
+
+```bash
+git clone -b feat/steelseries-gg-linux-ui https://github.com/zfzfh/steelseriesgg-linux.git
+cd steelseriesgg-linux
+./scripts/install-cachyos.sh
+```
 
 `ssgg-gui` provides a SteelSeries GG-style desktop interface (Engine keyboard configurator, 10-zone Apex 3 & per-key Prism lighting, live effects, key bindings & Linux remapping, actuation/rapid-trigger, 128x40 OLED studio, profiles, mouse & headset controls, and daemon/udev diagnostics):
 
 ```bash
-# CachyOS / Arch one-step install:
-./scripts/install-cachyos.sh
-
 # Or build manually:
 sudo pacman -S --needed hidapi gtk3 webkit2gtk-4.1 rust
 cargo build --release --locked --features "desktop,remap" --bin ssgg --bin ssgg-gui
 ./target/release/ssgg-gui
 ```
 
-If WebKitGTK shows a blank window on NVIDIA + Wayland, run `WEBKIT_DISABLE_DMABUF_RENDERER=1 ssgg-gui` or `ssgg-gui --browser`.
+If WebKitGTK shows a blank window on NVIDIA + Wayland, run `env WEBKIT_DISABLE_DMABUF_RENDERER=1 ssgg-gui` or `ssgg-gui --browser`.
 
 To run the daemon as a user service after installing the package:
 
